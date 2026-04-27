@@ -1,0 +1,50 @@
+flowchart TD
+    START["START"] --> history_loader["history_loader<br/>load prior thread history into history_messages"]
+    history_loader --> preflight_guardrail["preflight_guardrail<br/>sanitize current turn and decide whether the flow should stop early"]
+
+    preflight_guardrail -->|"guardrail_action=interrupt<br/>or post_history_destination=guardrail_block"| suggested_questions["suggested_questions<br/>generate follow-up questions from final_response"]
+    preflight_guardrail -->|"otherwise"| entry_router_agent["entry_router_agent<br/>classify entry route into chat/analysis/fallback"]
+
+    entry_router_agent -->|"entry_route=chat"| chat_agent["chat_agent<br/>handle greeting/agent introduction/capability guidance"]
+    entry_router_agent -->|"entry_route=analysis"| requirements_segmenter_agent["requirements_segmenter_agent<br/>segment the request into executable requirement chunks"]
+    entry_router_agent -->|"entry_route=fallback"| analysis_scope_fallback["analysis_scope_fallback<br/>return fixed out-of-scope guidance"]
+
+    chat_agent --> suggested_questions
+    analysis_scope_fallback --> suggested_questions
+
+    requirements_segmenter_agent --> planner_agent["planner_agent<br/>build a plan and decide whether current information is sufficient"]
+    planner_agent --> plan_approval_gate["plan_approval_gate<br/>request HITL approval/edit/reject for the plan"]
+
+    plan_approval_gate -->|"status=approved"| skill_router["skill_router<br/>choose the branch for the current planner step"]
+    plan_approval_gate -->|"status=rejected or others"| suggested_questions
+
+    skill_router -->|"selected_branch=report_agent"| report_agent["report_agent<br/>generate narrative/report-oriented output"]
+    skill_router -->|"selected_branch=files_agent"| files_agent["files_agent<br/>prepare file-oriented handling"]
+    skill_router -->|"selected_branch=export_agent"| export_agent["export_agent<br/>prepare export-oriented handling"]
+    skill_router -->|"selected_branch=viz_agent"| viz_agent["viz_agent<br/>generate visualization-oriented output"]
+    skill_router -->|"selected_branch=sqldb_agent<br/>or query_agent<br/>or in_house_model_agent"| semantic_extractor["semantic_extractor<br/>extract branch-specific execution payload before auth gating"]
+
+    semantic_extractor --> auth_check["auth_check<br/>check execution authorization and readiness for gated branches"]
+    auth_check -->|"auth_status != authorized"| suggested_questions
+    auth_check -->|"selected_branch=sqldb_agent"| sqldb_agent["sqldb_agent<br/>run SQL/database-oriented analysis"]
+    auth_check -->|"selected_branch=query_agent"| query_agent["query_agent<br/>run code-oriented analysis"]
+    auth_check -->|"selected_branch=in_house_model_agent"| in_house_model_agent["in_house_model_agent<br/>run internal-model analysis"]
+
+    report_agent --> synthesize_reviewer["synthesize_reviewer<br/>review current step output and decide next transition"]
+    files_agent --> synthesize_reviewer
+    export_agent --> synthesize_reviewer
+    viz_agent --> synthesize_reviewer
+    sqldb_agent --> synthesize_reviewer
+    query_agent --> synthesize_reviewer
+    in_house_model_agent --> synthesize_reviewer
+
+    synthesize_reviewer -->|"transition_reason=retry_same_step"| skill_router
+    synthesize_reviewer -->|"transition_reason=advance_to_next_step"| skill_router
+    synthesize_reviewer -->|"transition_reason=review_retry_exhausted"| fallback_agent["fallback_agent<br/>return a fallback response after max review retries"]
+    synthesize_reviewer -->|"otherwise<br/>(for example plan_completed)"| governance_pii_checker_agent["governance_pii_checker_agent<br/>apply final response governance and PII safety checks"]
+
+    fallback_agent --> governance_pii_checker_agent
+    governance_pii_checker_agent --> suggested_questions
+
+    suggested_questions --> history_saver["history_saver<br/>persist current turn and finalize final_response"]
+    history_saver --> END["END"]

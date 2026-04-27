@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1460" viewBox="0 0 1920 1460">
+  <defs>
+    <style>
+      .panel { fill: #f8fafc; stroke: #94a3b8; stroke-width: 2; }
+      .title { font: 700 24px 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; fill: #0f172a; }
+      .box { fill: #ffffff; stroke: #334155; stroke-width: 2; rx: 12; ry: 12; }
+      .decision { fill: #fff7ed; stroke: #9a3412; stroke-width: 2; rx: 12; ry: 12; }
+      .skip { fill: #fef2f2; stroke: #b91c1c; stroke-width: 2; rx: 12; ry: 12; }
+      .text { font: 16px 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; fill: #0f172a; }
+      .small { font: 14px 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; fill: #334155; }
+      .line { stroke: #334155; stroke-width: 2.5; fill: none; }
+      .line-dashed { stroke: #0ea5e9; stroke-width: 2.5; stroke-dasharray: 8 6; fill: none; }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#334155" />
+    </marker>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0ea5e9" />
+    </marker>
+  </defs>
+
+  <!-- Panels -->
+  <rect class="panel" x="40" y="40" width="860" height="1360" rx="16" ry="16" />
+  <rect class="panel" x="1020" y="40" width="860" height="1360" rx="16" ry="16" />
+
+  <text class="title" x="70" y="85">A. Chroma 저장(적재) 흐름</text>
+  <text class="title" x="1050" y="85">B. Query 조회(불러서 사용) 흐름</text>
+
+  <!-- Left: SAVE -->
+  <rect class="box" x="130" y="120" width="680" height="74" />
+  <text class="text" x="470" y="152" text-anchor="middle">
+    <tspan x="470" dy="0">outputs JSON + examples SQL</tspan>
+  </text>
+
+  <rect class="box" x="130" y="230" width="680" height="90" />
+  <text class="text" x="470" y="260" text-anchor="middle">
+    <tspan x="470" dy="0">load_output_document</tspan>
+    <tspan x="470" dy="22">(metadata_description, extracted_tables,</tspan>
+    <tspan x="470" dy="22">extracted_columns, raw_sql)</tspan>
+  </text>
+
+  <rect class="decision" x="130" y="360" width="680" height="80" />
+  <text class="text" x="470" y="395" text-anchor="middle">
+    <tspan x="470" dy="0">description_text + raw_sql 둘 다 존재?</tspan>
+  </text>
+
+  <rect class="skip" x="560" y="470" width="250" height="74" />
+  <text class="text" x="685" y="512" text-anchor="middle">Skip ingest</text>
+
+  <rect class="box" x="130" y="470" width="390" height="90" />
+  <text class="text" x="325" y="520" text-anchor="middle">
+    <tspan x="325" dy="0">description_text 임베딩 생성</tspan>
+  </text>
+
+  <rect class="box" x="130" y="600" width="680" height="90" />
+  <text class="text" x="470" y="632" text-anchor="middle">
+    <tspan x="470" dy="0">raw_sql 해시 + 암호화</tspan>
+    <tspan x="470" dy="22">(build_chroma_record)</tspan>
+  </text>
+
+  <rect class="box" x="130" y="730" width="680" height="90" />
+  <text class="text" x="470" y="762" text-anchor="middle">
+    <tspan x="470" dy="0">기존 source_file 레코드 삭제</tspan>
+    <tspan x="470" dy="22">(collection.delete)</tspan>
+  </text>
+
+  <rect class="box" x="130" y="860" width="680" height="90" />
+  <text class="text" x="470" y="892" text-anchor="middle">
+    <tspan x="470" dy="0">Chroma add</tspan>
+    <tspan x="470" dy="22">(ids, embeddings, metadatas, documents)</tspan>
+  </text>
+
+  <rect class="box" x="130" y="990" width="680" height="90" />
+  <text class="text" x="470" y="1022" text-anchor="middle">
+    <tspan x="470" dy="0">무결성 리포트 생성</tspan>
+    <tspan x="470" dy="22">(integrity_report.latest.*)</tspan>
+  </text>
+
+  <!-- Left arrows -->
+  <line class="line" x1="470" y1="194" x2="470" y2="230" marker-end="url(#arrow)" />
+  <line class="line" x1="470" y1="320" x2="470" y2="360" marker-end="url(#arrow)" />
+  <line class="line" x1="325" y1="440" x2="325" y2="470" marker-end="url(#arrow)" />
+  <text class="small" x="335" y="456">Yes</text>
+
+  <polyline class="line" points="810,400 860,400 860,507 810,507" marker-end="url(#arrow)" />
+  <text class="small" x="868" y="460">No</text>
+
+  <line class="line" x1="325" y1="560" x2="325" y2="600" marker-end="url(#arrow)" />
+  <line class="line" x1="470" y1="690" x2="470" y2="730" marker-end="url(#arrow)" />
+  <line class="line" x1="470" y1="820" x2="470" y2="860" marker-end="url(#arrow)" />
+  <line class="line" x1="470" y1="950" x2="470" y2="990" marker-end="url(#arrow)" />
+
+  <!-- Right: LOAD -->
+  <rect class="box" x="1110" y="120" width="680" height="74" />
+  <text class="text" x="1450" y="162" text-anchor="middle">사용자 질의</text>
+
+  <rect class="box" x="1110" y="230" width="680" height="90" />
+  <text class="text" x="1450" y="262" text-anchor="middle">
+    <tspan x="1450" dy="0">semantic_extractor</tspan>
+    <tspan x="1450" dy="22">(query_text, from_tables, select_columns, top_k)</tspan>
+  </text>
+
+  <rect class="box" x="1110" y="360" width="680" height="90" />
+  <text class="text" x="1450" y="392" text-anchor="middle">
+    <tspan x="1450" dy="0">query_agent</tspan>
+    <tspan x="1450" dy="22">_build_query_tool_defaults</tspan>
+  </text>
+
+  <rect class="box" x="1110" y="490" width="680" height="90" />
+  <text class="text" x="1450" y="522" text-anchor="middle">
+    <tspan x="1450" dy="0">rag_tool</tspan>
+    <tspan x="1450" dy="22">metadata_filter 생성</tspan>
+  </text>
+
+  <rect class="box" x="1110" y="620" width="680" height="90" />
+  <text class="text" x="1450" y="652" text-anchor="middle">
+    <tspan x="1450" dy="0">dense retrieval</tspan>
+    <tspan x="1450" dy="22">similarity search + filter</tspan>
+  </text>
+
+  <rect class="decision" x="1260" y="750" width="380" height="74" />
+  <text class="text" x="1450" y="792" text-anchor="middle">검색 결과 존재?</text>
+
+  <rect class="box" x="1060" y="870" width="360" height="90" />
+  <text class="text" x="1240" y="902" text-anchor="middle">
+    <tspan x="1240" dy="0">fallback 재검색</tspan>
+    <tspan x="1240" dy="22">(metadata_filter=None)</tspan>
+  </text>
+
+  <rect class="box" x="1480" y="870" width="360" height="90" />
+  <text class="text" x="1660" y="922" text-anchor="middle">필터 검색 결과 사용</text>
+
+  <rect class="box" x="1260" y="1000" width="380" height="90" />
+  <text class="text" x="1450" y="1032" text-anchor="middle">
+    <tspan x="1450" dy="0">decrypt + hash verify + dedupe</tspan>
+  </text>
+
+  <rect class="box" x="1260" y="1130" width="380" height="90" />
+  <text class="text" x="1450" y="1162" text-anchor="middle">
+    <tspan x="1450" dy="0">query_artifact 생성 + LLM 요약</tspan>
+  </text>
+
+  <rect class="box" x="1260" y="1260" width="380" height="74" />
+  <text class="text" x="1450" y="1302" text-anchor="middle">API SSE: token + type=query</text>
+
+  <rect class="box" x="1260" y="1360" width="380" height="74" />
+  <text class="text" x="1450" y="1402" text-anchor="middle">UI: 본문 + 참고 SQL 섹션</text>
+
+  <!-- Right arrows -->
+  <line class="line" x1="1450" y1="194" x2="1450" y2="230" marker-end="url(#arrow)" />
+  <line class="line" x1="1450" y1="320" x2="1450" y2="360" marker-end="url(#arrow)" />
+  <line class="line" x1="1450" y1="450" x2="1450" y2="490" marker-end="url(#arrow)" />
+  <line class="line" x1="1450" y1="580" x2="1450" y2="620" marker-end="url(#arrow)" />
+  <line class="line" x1="1450" y1="710" x2="1450" y2="750" marker-end="url(#arrow)" />
+
+  <polyline class="line" points="1260,787 1240,787 1240,870" marker-end="url(#arrow)" />
+  <text class="small" x="1200" y="780">No</text>
+
+  <polyline class="line" points="1640,787 1660,787 1660,870" marker-end="url(#arrow)" />
+  <text class="small" x="1670" y="780">Yes</text>
+
+  <line class="line" x1="1240" y1="960" x2="1360" y2="1000" marker-end="url(#arrow)" />
+  <line class="line" x1="1660" y1="960" x2="1540" y2="1000" marker-end="url(#arrow)" />
+
+  <line class="line" x1="1450" y1="1090" x2="1450" y2="1130" marker-end="url(#arrow)" />
+  <line class="line" x1="1450" y1="1220" x2="1450" y2="1260" marker-end="url(#arrow)" />
+  <line class="line" x1="1450" y1="1334" x2="1450" y2="1360" marker-end="url(#arrow)" />
+
+  <!-- Cross link -->
+  <path class="line-dashed" d="M 810 900 C 980 900, 980 655, 1110 655" marker-end="url(#arrow-blue)" />
+  <text class="small" x="900" y="860" fill="#0ea5e9">same outputs collection (analytics_agent_outputs_rag)</text>
+</svg>

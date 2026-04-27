@@ -1,0 +1,39 @@
+[project]
+name = "analytics-agent-core"
+version = "0.1.0"
+description = "Shared contracts for analytics-agent (AgentState, OutputPayload)"
+requires-python = ">=3.14"
+dependencies = [
+    "cryptography>=45.0.0",
+    "python-dotenv>=1.0",
+    "loguru>=0.7",
+    "pydantic>=2.9",
+    "simple-term-menu>=1.6.6",
+]
+
+[project.scripts]
+qa        = "analytics_agent_core.run:main"
+all       = "analytics_agent_core.port_utils:run_all"
+redis     = "analytics_agent_core.port_utils:run_redis"
+killports = "analytics_agent_core.port_utils:killports"
+
+[tool.analytics_agent_core.ports]
+api    = 8000
+ui     = 8001
+redis  = 6379
+chroma = 8011
+ldap   = 3890
+
+[tool.analytics_agent_core.logging]
+log_path = "logs/"
+
+[tool.analytics_agent_core.security]
+security_dir = "packages/core/.analytics_agent_security"
+encryption_key_file = "fernet.key"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/analytics_agent_core"]

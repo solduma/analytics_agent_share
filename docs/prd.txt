@@ -1,0 +1,975 @@
+PRD: Modular Data Analytics Agent Service (V1.0 - Production)
+Architectural Philosophy: Strict Silos. API-First. Disposable UI/Auth. Every layer must be
+swappable within 4 hours. If a module cannot be unit-tested in total isolation, it is poorly
+designed.
+
+Package Boundary Rule: Packages are designed around API contracts, not deployment topology.
+Each package communicates with other packages exclusively via HTTP endpoints — never via direct
+Python imports across package boundaries. The sole exception is the `core` package, which is a
+shared contract library (Pydantic models, logging utilities) with no framework dependencies.
+Violating this rule by adding cross-package Python imports creates hidden coupling that defeats
+the "swappable within 4 hours" guarantee: if package A imports package B's internals, replacing
+B requires rewriting A too. When you need data from another package, call its HTTP API.
+
+================================================================================
+0. User Personas & Use Cases
+================================================================================
+
+Primary Users:
+  - Internal Data Analysts: SQL-savvy, want raw query power, comfortable with technical output.
+  - Business Stakeholders / Managers: Non-technical, need plain-language summaries and clean charts.
+  - Developers / Engineers: Prefer API access over UI; will use Bearer tokens directly.
+
+Primary Use Cases:
+  1. Business / Sales KPI Queries
+     - Examples: "What was last quarter's revenue by region?", "Show me conversion funnel drop-off."
+     - Data sources: Internal CRM, sales DB, or S3-backed data warehouse.
+  2. General-Purpose Ad-Hoc Analytics
+     - Users bring their own data sources (file uploads, DB connection strings).
+     - Agent infers query type (SQL vs. vector search) from the question.
+
+Out of Scope (V1.0):
+  - External customer access (no multi-tenant data isolation required at launch).
+  - Real-time streaming data ingestion.
+  - Web search (not applicable; intranet deployment with no external internet access).
+
+================================================================================
+0.1 User Stories
+================================================================================
+
+Data Analyst
+  US-DA-01  As a data analyst, I want to ask questions in natural language and receive
+            SQL-backed tabular results so that I can explore structured data without
+            writing raw queries.
+  US-DA-02  As a data analyst, I want to download query results as a file so that I can
+            use them in external tools (Excel, BI platforms).
+  US-DA-03  As a data analyst, I want to look up metric definitions from the knowledge
+            base so that I understand exactly how business terms are calculated before
+            querying them.
+  US-DA-04  As a data analyst, I want to resume a previous analysis thread so that I can
+            continue an investigation without re-establishing context.
+  US-DA-05  As a data analyst, I want to upload a CSV or data file and ask questions
+            about it so that I can perform ad-hoc analysis on data I bring myself.
+
+Business Stakeholder / Manager
+  US-BS-01  As a business stakeholder, I want plain-language summaries of data results
+            so that I can understand insights without needing SQL knowledge.
+  US-BS-02  As a business stakeholder, I want results rendered as charts and visualizations
+            so that I can quickly identify trends and anomalies.
+  US-BS-03  As a business stakeholder, I want to ask follow-up questions within the same
+            conversation so that I can drill down without starting a new query from scratch.
+  US-BS-04  As a business stakeholder, I want to browse my history of past questions and
+            answers so that I can reference prior insights in meetings or reports.
+  US-BS-05  As a business stakeholder, I want to give a thumbs-up or thumbs-down on any
+            response so that the team can identify which answers need improvement.
+
+Developer / Engineer
+  US-DE-01  As a developer, I want to query the agent via a REST API using a Bearer token
+            so that I can integrate agent responses into internal tools and dashboards.
+  US-DE-02  As a developer, I want to receive results via webhook so that my integration
+            does not need to hold an open connection for long-running queries.
+  US-DE-03  As a developer, I want to poll a status endpoint for a queued job so that I
+            can implement my own progress UI without relying on SSE.
+  US-DE-04  As a developer, I want to verify webhook authenticity via an HMAC signature
+            so that I can reject forged or replayed payloads.
+
+Admin
+  US-AD-01  As an admin, I want to set usage quotas per user, team, or org so that I can
+            control API costs and prevent runaway usage.
+  US-AD-02  As an admin, I want quota counters to reset on a configurable schedule
+            (daily / weekly / monthly) so that limits renew automatically without manual
+            intervention.
+  US-AD-03  As an admin, I want to trigger re-indexing of a knowledge source on demand so
+            that the agent reflects the latest documents without a full redeployment.
+  US-AD-04  As an admin, I want to disable specific documents from retrieval without
+            deleting them so that I can temporarily exclude stale or sensitive content.
+  US-AD-05  As an admin, I want to view RAGAS quality scores per document set so that I
+            can identify which knowledge areas are producing poor or unfaithful answers.
+  US-AD-06  As an admin, I want to manage versioned prompt variants and route a percentage
+            of traffic to a new variant so that I can A/B test prompt changes safely before
+            a full rollout.
+
+================================================================================
+0.2 User Flows
+================================================================================
+
+System Flow Overview:
+
+  User (Chainlit UI — port 8001)
+        │
+        ▼
+    [API Layer — port 8000]  POST /chat/stream → SSE
+        │
+        ▼
+    [LLMService / Celery Worker]
+        │
+        ▼
+    ┌─────────────────────────────────────────────────────────────┐
+    │                     LangGraph Agent                         │
+    │                                                             │
+    │  history_loader → prelight_guardrail                        │
+    │       │                   │ (PII / interrupt)               │
+    │       │            history_saver → END                      │
+    │       ▼                                                     │
+    │  requirements_segmenter_agent → intent_classifier           │
+    │       │                                                     │
+    │  ┌────┴────────────────────────────────────┐               │
+    │  │ general_chat              report_agent  │               │
+    │  ▼                                ▼        │               │
+    │ basic_chat       ┌─── Analysis Subgraph ───┤               │
+    │                  │ semantic_extractor_agent │               │
+    │                  │ → planner_agent          │               │
+    │                  │ → skill_router_agent     │               │
+    │                  │   ├─ sql_agent           │               │
+    │                  │   ├─ viz_agent           │               │
+    │                  │   ├─ query_agent          │               │
+    │                  │   ├─ in_house_model_agent│               │
+    │                  │   └─ files_agent         │               │
+    │                  │ → synthesize_reviewer    │               │
+    │                  │   └─ (retry loop ×3)     │               │
+    │                  │ → governance_pii_checker │               │
+    │                  └──────────────────────────┘               │
+    │       │                                                     │
+    │  history_saver → END                                        │
+    └─────────────────────────────────────────────────────────────┘
+        │
+        ▼
+    SSE stream: { token } / { chartjs } / { done }
+
+    Knowledge Retrieval (dense + sparse + hybrid RRF) — planned
+    PostgreSQL + pgVector — planned
+
+UF-01  Natural Language SQL Query (US-DA-01, US-DA-02)
+  Actor: Data Analyst
+  -------------------------------------------------------------------------
+  1. Analyst opens the Chainlit UI and authenticates (JWT or API key).
+  2. History Panel loads; analyst starts a new thread.
+  3. Analyst types: "What was last quarter's revenue by region?"
+  4. UI posts to POST /api/v1/query (Mode A — SSE streaming).
+  5. Auth Layer validates token and checks quota.
+  6. Agent Layer: input_parser normalises query → router classifies as "sql".
+  7. retriever fetches relevant saved_query / metric_definition chunks from
+     the Knowledge Layer as supporting context.
+  8. synthesizer generates a SQL statement using context + query.
+  9. SQL Executor runs the query (read-only, 30s timeout, max 500 rows).
+ 10. output_formatter maps the result to a TABLE OutputPayload.
+ 11. TABLE streams back to the UI and renders as a Markdown table.
+ 12. Analyst clicks the download link to export results as a file.
+     → OutputPayload type: TABLE, then FILE_DOWNLOAD.
+
+UF-02  Ad-Hoc File Upload Analysis (US-DA-05)
+  Actor: Data Analyst
+  -------------------------------------------------------------------------
+  1. Analyst opens a new thread and clicks the file-upload button.
+  2. Analyst selects a CSV file; UI encodes it as base64 and includes it in
+     the attachments array of POST /api/v1/query.
+  3. Auth Layer validates token and checks quota.
+  4. Agent Layer: input_parser detects attachment, decodes and stages the file.
+  5. router classifies query type based on the question + file content.
+  6. SQL Executor or Python Sandbox processes the file as instructed.
+  7. Result is mapped to TABLE or TEXT OutputPayload and returned.
+     → OutputPayload type: TABLE or TEXT.
+
+UF-03  Conversational Drill-Down (US-BS-01, US-BS-02, US-BS-03)
+  Actor: Business Stakeholder
+  -------------------------------------------------------------------------
+  1. Stakeholder authenticates and starts a new thread.
+  2. Stakeholder asks: "How are we performing on churn this quarter?"
+  3. Agent routes as hybrid; retrieves metric_definition for "churn" and
+     runs a supporting SQL query.
+  4. synthesizer produces a plain-language summary with a Plotly chart.
+  5. UI renders TEXT summary followed by a PLOT payload.
+  6. Stakeholder asks a follow-up: "Break that down by region."
+  7. Agent includes the prior turn from short-term memory in the next
+     synthesizer call and narrows the SQL query accordingly.
+  8. Updated TABLE and PLOT payloads are returned and rendered.
+     → OutputPayload types: TEXT → PLOT → TABLE → PLOT.
+
+UF-04  Thread Resume Across Sessions (US-DA-04, US-BS-04)
+  Actor: Data Analyst or Business Stakeholder
+  -------------------------------------------------------------------------
+  1. User returns to the UI in a new session and authenticates.
+  2. History Panel loads; past threads are listed sorted by last_message_at.
+  3. User clicks a prior thread.
+  4. UI calls GET /api/v1/history/threads/{thread_id}; full message log is
+     returned and rendered in the chat window.
+  5. Agent Layer: input_parser seeds AgentState with prior messages as
+     long-term memory context.
+  6. User types a follow-up question referencing the previous session.
+  7. synthesizer reasons over the full message log and replies coherently.
+     → State transition: history load → context seed → normal query flow.
+
+UF-05  Developer API Integration with Webhook (US-DE-01, US-DE-02, US-DE-03, US-DE-04)
+  Actor: Developer / Engineer
+  -------------------------------------------------------------------------
+  1. Developer obtains an API key from the admin.
+  2. Developer POSTs to /api/v1/query with:
+       Authorization: Bearer <api_key>
+       Body: { query, thread_id, webhook_url }
+  3. Auth Layer validates the hashed API key and checks quota.
+  4. Agent Layer enqueues the run (Celery + Redis); returns 202 immediately
+     with { thread_id, status: "queued", poll_url }.
+  5. Developer polls GET /api/v1/threads/{thread_id}/status (optional);
+     status transitions: queued → running → done.
+  6. On completion, Agent Layer POSTs the OutputPayload to webhook_url with
+     X-Webhook-Signature header.
+  7. Developer's receiver validates HMAC-SHA256 signature and processes
+     the payload.
+  8. If delivery fails, system retries 3× (1s / 4s / 16s); on final failure
+     thread status is set to "webhook_failed" and result remains available
+     via the polling endpoint.
+     → OutputPayload type: any of the 5 types.
+
+UF-06  Feedback Submission (US-BS-05)
+  Actor: Any authenticated user
+  -------------------------------------------------------------------------
+  1. User receives an agent response in the UI.
+  2. User clicks thumbs-up or thumbs-down below the response.
+  3. UI posts POST /api/v1/feedback { thread_id, rating: 1|-1, user_id }.
+  4. Feedback is recorded and associated with the LangFuse trace for the
+     corresponding thread_id.
+  5. Admin can review aggregated feedback scores in the LangFuse dashboard.
+     → No agent re-execution; UI-only interaction.
+
+UF-07  Admin — Quota Configuration (US-AD-01, US-AD-02)
+  Actor: Admin
+  -------------------------------------------------------------------------
+  1. Admin authenticates with an admin-scoped token.
+  2. Admin calls PUT /admin/quotas/{scope_type}/{scope_id} with
+       { max_requests, max_input_tokens, max_output_tokens, reset_period }.
+  3. Auth Layer writes the new quota to PostgreSQL and invalidates the
+     Redis cache for the affected scope.
+  4. On the next request from the scoped user/team/org, the new quota is
+     enforced.
+  5. When a user exhausts their quota, the next request receives 429 with
+     { error: "quota_exceeded", resets_at }.
+  6. Quota counter resets automatically at the configured period boundary.
+     → No UI involvement; pure admin API flow.
+
+UF-08  Admin — Knowledge Base Update (US-AD-03, US-AD-04)
+  Actor: Admin
+  -------------------------------------------------------------------------
+  1. Admin authenticates with an admin-scoped token.
+  2. To refresh a source: admin calls POST /admin/kb/reindex with source_id.
+  3. Connector fetches new/updated documents from the source (S3, local fs,
+     or PostgreSQL).
+  4. Preprocessing pipeline runs: PII scrubbing → table parsing → chunking
+     → embedding → upsert into documents table with appropriate doc_type.
+  5. To suppress a document: admin calls
+       PATCH /admin/kb/docs/{doc_id}  Body: { enabled: false }
+  6. Document is immediately excluded from all retrieval queries.
+  7. Admin monitors Knowledge Admin dashboard to confirm RAGAS scores
+     remain healthy after the update.
+     → No agent re-execution; admin API + background pipeline flow.
+
+================================================================================
+1. UI Layer (The Disposable Interface)
+================================================================================
+
+Primary Framework: Chainlit (initial).
+
+Role: Thin interaction wrapper for user input, rendering, and personal history browsing.
+  No business logic lives here.
+
+Requirements:
+  - Inputs: Multi-modal (Text + File Upload).
+  - Auth injection: Must pass a Bearer token in every request header to the Auth Layer.
+    Header format: Authorization: Bearer <token>
+  - Rich Rendering: Native support for images, Markdown tables, downloadable link, and streaming text.
+  - History Panel: On session start, the UI queries the History DB to render the user's past
+    threads. Users can click any prior thread to restore its context and continue the conversation.
+    History is scoped strictly to the authenticated user_id — users never see other users' threads.
+  - Feedback Loop: Inline "Thumbs Up/Down" that triggers a POST to the Evaluation Layer.
+    Endpoint: POST /api/v1/feedback  Body: { thread_id, rating: 1|-1, user_id }
+  - Sunset Strategy: This layer will be deprecated once the company-wide AI Platform UI is live.
+    Keep CSS/custom logic to a minimum. No business logic in the UI.
+
+Inter-Layer API Contract (UI -> Auth Layer):
+
+  Two execution modes are supported. The client selects the mode by whether webhook_url is present.
+
+  POST /api/v1/query
+  Headers: { Authorization: Bearer <token> }
+  Body: {
+    query: str,
+    thread_id: str,           # UUID, client-generated
+    attachments: [{ filename, content_base64, mime_type }],  # optional
+    webhook_url: str          # optional — if present, triggers async mode (see below)
+  }
+
+  Mode A — Streaming (no webhook_url):
+    Response: 200 + Server-Sent Events (SSE). Each event is an OutputPayload (see Section 7).
+    Use for: short-lived queries where the client can hold an open connection.
+
+  Mode B — Async + Webhook (webhook_url provided):
+    Response: 202 Accepted
+    Body: { thread_id: str, status: "queued", poll_url: "/api/v1/threads/{thread_id}/status" }
+    When the agent completes, the Agent Layer fires a POST to webhook_url with the final
+    OutputPayload as the body.
+    Use for: long-running agents (multi-step SQL, Python sandbox, complex loops) where
+    holding an SSE connection open is impractical.
+
+  Polling endpoint (Mode B):
+    GET /api/v1/threads/{thread_id}/status
+    Response: { thread_id, status: "queued|running|done|failed", result?: OutputPayload }
+
+  Webhook delivery (Agent Layer -> UI or caller):
+    POST {webhook_url}
+    Headers: {
+      Content-Type: application/json,
+      X-Thread-ID: str,
+      X-Webhook-Signature: HMAC-SHA256(secret, thread_id + "." + body)  # caller verifies
+    }
+    Body: OutputPayload (one of the 5 types defined in Section 7)
+    Retry policy: 3 attempts with exponential backoff (1s, 4s, 16s). On final failure,
+    mark thread status as "webhook_failed" — result still accessible via polling endpoint.
+    Webhook secret: configured per-user/integration via admin API; stored as a hashed secret.
+
+History API Contract (UI -> History DB, read-only):
+
+  The UI queries personal history directly. All endpoints require the same
+  Authorization: Bearer <token> header; the Auth Layer enforces identity before
+  any history record is returned.
+
+  List threads (paginated):
+    GET /api/v1/history/threads
+    Query params: { limit: int (default 20, max 100), cursor: str (opaque pagination token) }
+    Response: {
+      threads: [{ thread_id, title, created_at, last_message_at, status }],
+      next_cursor: str | null
+    }
+    Note: title is auto-generated from the first user message (truncated to 80 chars).
+
+  Get a single thread (full message log):
+    GET /api/v1/history/threads/{thread_id}
+    Response: {
+      thread_id, created_at, last_message_at, status,
+      messages: [{ role: "user"|"agent", content: OutputPayload, timestamp }]
+    }
+    Authorization rule: 403 if the resolved user_id does not own the thread.
+
+  History DB Schema (PostgreSQL):
+    Table: threads
+      thread_id     UUID PRIMARY KEY
+      user_id       VARCHAR NOT NULL
+      title         VARCHAR(80)
+      status        VARCHAR        -- mirrors agent status: running|done|failed|webhook_failed
+      created_at    TIMESTAMPTZ DEFAULT now()
+      last_message_at TIMESTAMPTZ
+      Index: (user_id, last_message_at DESC) for efficient per-user listing.
+
+    Table: messages
+      id            UUID PRIMARY KEY
+      thread_id     UUID REFERENCES threads(thread_id) ON DELETE CASCADE
+      role          VARCHAR        -- "user" | "agent"
+      payload       JSONB          -- serialized OutputPayload
+      timestamp     TIMESTAMPTZ DEFAULT now()
+      Index: (thread_id, timestamp ASC).
+
+  Write path: The Agent Layer appends to messages and upserts threads after each
+  completed turn. The UI never writes to the History DB directly.
+
+================================================================================
+2. Auth Layer (The Bouncer)
+================================================================================
+
+Role: Identity verification and quota enforcement.
+
+Requirements:
+  - Interception: Every request to the Agent Layer must pass through this validator.
+    No request reaches the Agent Layer without a verified identity and available quota.
+  - Logic: Verify JWT/API Key -> Map to user_id -> Resolve quota scope -> Check quota.
+  - Persistence: Redis cache for session validation (TTL: 15 minutes) to minimize latency.
+    Redis key pattern: session:{token_hash} -> { user_id, org_id, team_id, quota_scope }
+
+Quota System:
+  - Scoping: Admin-configurable per user, team, or org (most-specific wins: user > team > org).
+    A user-level quota always takes precedence; org-level is the widest fallback.
+  - Reset: Admin-configurable per quota entity (daily, weekly, monthly, or never).
+  - Metrics tracked: request_count, input_tokens, output_tokens per scope per period.
+  - Quota fields stored in PostgreSQL (quota_config table), cached in Redis.
+  - When quota is exceeded: return HTTP 429 with { error: "quota_exceeded", resets_at: ISO8601 }.
+
+Admin Quota API:
+  PUT /admin/quotas/{scope_type}/{scope_id}
+  Body: { max_requests, max_input_tokens, max_output_tokens, reset_period }
+
+JWT / API Key Validation:
+  - JWT: Validated against JWKS endpoint (configurable). Must include sub (user_id) claim.
+  - API Key: SHA-256 hashed on receipt, looked up in api_keys table, maps to user_id.
+  - Invalid token: return HTTP 401.
+
+================================================================================
+3. Knowledge Layer
+================================================================================
+
+Indexing Pipeline:
+  - Ingestion: Connector-based. Supported connectors at launch: S3, local filesystem, PostgreSQL.
+    Each connector implements the abstract DataConnector interface: fetch() -> List[RawDocument].
+  - Preprocessing:
+      PII Scrubbing (applied before embedding):
+        - Email addresses (regex + validation)
+        - Phone numbers (regex, E.164 and common formats)
+        - SSN / national IDs (regex patterns)
+        - Named entities (person names, org names, locations) via spaCy NER model
+        Scrubbed values are replaced with typed placeholders: [EMAIL], [PHONE], [SSN], [PERSON], etc.
+      Table parsing: Convert HTML/CSV tables to Markdown before chunking.
+  - Embedding: Isolated behind a generic interface:
+      get_embedding(text: str) -> List[float]
+    Provider is configurable (default: OpenAI text-embedding-3-small). Swap without changing callers.
+  - Chunking strategy: Recursive character splitter, chunk_size=512, overlap=64.
+
+pgVector Schema:
+  Table: documents
+    id            UUID PRIMARY KEY
+    source_id     VARCHAR        -- connector identifier
+    doc_type      VARCHAR NOT NULL  -- see allowed values below
+    content       TEXT           -- raw chunk text (post-PII scrub)
+    embedding     VECTOR(1536)   -- matches embedding model dimensions
+    metadata      JSONB          -- { filename, page, section, ingested_at }
+    enabled       BOOLEAN DEFAULT TRUE
+
+  Allowed doc_type values:
+    "metric_definition"    -- business metric definitions (e.g. MRR, CAC, churn rate)
+    "saved_query"          -- named SQL or vector queries saved for reuse
+    "report_template"      -- structured report layouts (sections, placeholders, formatting rules)
+    "dashboard_template"   -- dashboard widget/layout specs (chart types, KPI tiles, filters)
+    "raw_document"         -- unclassified ingested content (fallback)
+
+  doc_type is set by the connector at ingest time and can be overridden via the admin
+  PATCH /admin/kb/docs/{doc_id} endpoint.
+
+  Index: HNSW on embedding column (ef_construction=128, m=16) for ANN search.
+  Index: btree on doc_type for filtered retrieval (e.g. "find only metric definitions").
+
+Retrieval Pipeline:
+  - Query Transformation: LLM node rewrites natural language into either:
+      a) SQL query (if question maps to structured data)
+      b) Vector search query (if question maps to unstructured docs)
+      c) Hybrid (both, results merged)
+    The router also infers the most relevant doc_type(s) from the query intent and passes
+    them as a pre-filter to the retriever (e.g. a "how is MRR defined?" question targets
+    doc_type = "metric_definition" before running ANN search).
+  - Hybrid Search: Dense (pgVector cosine similarity) + Sparse (PostgreSQL full-text tsvector).
+    Reranking: RRF (Reciprocal Rank Fusion) to merge dense and sparse result lists.
+  - Top-K: Return top 5 chunks by default (configurable per query type).
+
+================================================================================
+4. Agent Layer (The Engine & The Memory)
+================================================================================
+
+Orchestration: LangGraph for stateful, cyclic flows.
+
+Memory Model:
+  Short-Term Memory (in-context):
+    - Scoped to the current thread. Lives in AgentState.intermediate_steps and
+      AgentState.agent_scratchpad for the duration of a single run.
+    - Holds the active conversation turns (user messages + agent responses) so the
+      synthesizer node can reason over multi-turn context within a session.
+    - Evicted when the thread completes or the process restarts; not persisted independently.
+
+  Long-Term Memory (persisted):
+    - Backed by the History DB (Section 1, threads + messages tables).
+    - On each completed turn, the Agent Layer writes the user message and final OutputPayload
+      to the History DB before returning a response.
+    - On thread resume (user clicks a prior thread in the UI), the input_parser node loads
+      the full message log from the History DB into AgentState as seed context, giving the
+      agent continuity across sessions.
+
+The State Contract: Every node must adhere to the AgentState schema (TypedDict).
+  Node Autonomy: Nodes can only communicate via the State object. No direct node-to-node calls.
+  Routing: Dynamic routing based on the next_step state key.
+
+Node Registry (Implemented):
+
+  Main Graph:
+  - history_loader: Loads prior thread turns from Chainlit SQLite store into GraphState.
+  - prelight_guardrail: Detects and masks 10 PII types; routes to interrupt if detected.
+  - requirements_segmenter_agent: Classifies input into instant / t2sql / extract / deep_analysis.
+  - intent_classifier: Routes to general_chat or report_agent (analysis subgraph).
+  - basic_chat: Direct LLM response for general conversation (streamed).
+  - history_saver: Persists completed turn (user + assistant) to Chainlit SQLite store.
+
+  Analysis Subgraph (report_agent path):
+  - semantic_extractor_agent: Extracts dimensions, filters, and metrics from requirements.
+  - planner_agent: Produces a structured analysis plan.
+  - skill_router_agent: Routes to one of five skill agents via dynamic enum structured output.
+  - sql_agent / viz_agent / query_agent / in_house_model_agent / files_agent:
+      Five parallel skill workers; viz_agent also generates Chart.js v4 config (second LLM pass).
+  - synthesize_reviewer_agent: Reviews skill output; retries up to 3× on insufficient result.
+  - governance_pii_checker_agent: Final safety + PII check; terminal response node (streamed).
+
+LLM Configuration:
+  - Default model: gpt-4.1-mini (override via LLM_MODEL env var).
+  - Four named config roles: default_chat / light_chat / fallback_chat / optional_chat.
+  - Role configs set temperature, max_tokens, and streaming independently.
+  - All config lives in packages/worker/pyproject.toml under [tool.analytics_agent.lm].
+
+Async Execution:
+  - Celery + Redis broker available for async task queue execution.
+  - Direct LLMService.astream() used for SSE streaming in the default path (no queue).
+  - run_agent_task Celery task available for webhook/queue-based integration.
+
+================================================================================
+5. Tool Layer (The Hands)
+================================================================================
+
+Registry: Centralized library of tool functions callable by the Agent Layer.
+
+Tools at Launch:
+  1. SQL Executor
+     - Supports any DBAPI-compatible database via connection string (env: DB_CONNECTION_STRING).
+       Tested targets: PostgreSQL, SQLite (dev), Snowflake (future).
+     - Execution: Read-only. All queries run as a read-only DB user (SELECT only, no DDL/DML).
+     - Timeout: 30 seconds. Rows returned: max 500.
+     - Output schema: { columns: List[str], rows: List[List[Any]], row_count: int }
+
+  2. Python Sandbox (Alpha: stubbed; Beta: active)
+     - Executes user-provided or LLM-generated Python for data transformation/visualization.
+     - Isolation: Runs in a sandboxed subprocess with restricted builtins. No network, no filesystem.
+     - Output: stdout captured and returned as a string.
+
+Permissions: Every tool checks user_id from AgentState.user_metadata before executing.
+  Tools may reject execution based on user role (e.g., SQL Executor restricted to analysts).
+
+Isolation: Tools run in ephemeral environments (Docker sidecar or Lambda) to prevent system breach.
+
+Tool Result Schema (all tools must return this):
+  class ToolResult(TypedDict):
+      tool_name: str
+      status: Literal["success", "error", "timeout"]
+      data: Any        # tool-specific payload
+      error_msg: str   # empty string on success
+      tokens_used: int # 0 for non-LLM tools
+
+================================================================================
+6. Safety & Guardrail Layer (The Governor)
+================================================================================
+
+Loop Protection: If AgentState.iteration_count > 10, force-route to "failure_summary" node.
+
+Cost Control:
+  - Monitor cumulative token usage per thread (input + output tokens).
+  - Budget threshold: Admin-configurable per user/team/org, stored alongside quota config.
+    Default if not configured: $1.00 per thread.
+    Kill switch: if cumulative_cost > budget_threshold, route to "failure_summary" node.
+  - Token cost formula: (input_tokens * model_input_price + output_tokens * model_output_price).
+    Model pricing loaded from a configurable YAML (prices/model_costs.yaml).
+
+Output Filter: Intercept final messages before delivery to ensure:
+  - No raw system prompts are present in the output.
+  - No internal DB schema details (table names, column names) are leaked verbatim.
+  - No PII placeholders are re-expanded (i.e., [EMAIL] stays as [EMAIL]).
+
+================================================================================
+7. Output Handler (The Translator)
+================================================================================
+
+Role: Convert raw LLM JSON/Text into a typed UI-ready payload.
+
+Payload Types:
+  - TEXT: { type: "TEXT", content: str }
+  - TABLE: { type: "TABLE", columns: List[str], rows: List[List[Any]], title: str }
+  - PLOT: { type: "PLOT", plotly_json: dict, title: str }
+  - FILE_DOWNLOAD: { type: "FILE_DOWNLOAD", filename: str, content_base64: str, mime_type: str }
+  - ERROR: { type: "ERROR", message: str, recoverable: bool }
+
+Standardization: All ToolResult objects are mapped to one of the above before being placed
+  into AgentState.final_output. The UI only handles these 5 types — never raw tool output.
+
+================================================================================
+8. Evaluation & Admin Layer (The Reality Check)
+================================================================================
+
+Service Admin:
+  - Observability: LangFuse (self-hosted) for trace capture. Every LangGraph run emits a trace.
+    Trace includes: thread_id, user_id, node path, token counts, latency per node.
+    LangFuse is preferred over LangSmith for intranet deployments (no data leaves the cluster).
+  - Prompt Lab: Prompts managed via LangFuse's native prompt management UI (version-controlled).
+    Prompts also mirrored to a prompts/ directory in Git for code-review workflows.
+    A/B testing: Route X% of traffic to version B via a feature flag (env: PROMPT_AB_ROLLOUT).
+
+Knowledge Admin:
+  - KB Health Dashboard: Displays RAGAS scores (Faithfulness, Answer Relevancy, Context Precision)
+    per document set. Recalculated on-demand or on a scheduled cron (configurable).
+  - Mutation Control:
+      POST /admin/kb/reindex  -- triggers re-ingestion for a source_id
+      PATCH /admin/kb/docs/{doc_id}  Body: { enabled: bool }  -- toggle doc in/out of retrieval
+
+================================================================================
+Key Data Contract: The State Schema
+================================================================================
+
+All layers must agree on this internal structure:
+
+class AgentState(TypedDict):
+    # Context
+    input_query: str
+    thread_id: str
+    user_metadata: Dict[str, Any]  # { user_id, org_id, team_id, role }
+
+    # Execution mode
+    execution_mode: Literal["streaming", "async"]
+    webhook_url: Optional[str]     # None in streaming mode
+
+    # Memory
+    conversation_history: List[Dict]  # [{role, content, timestamp}] — seeded from History DB
+                                      # on thread resume; appended each turn for short-term memory
+
+    # Knowledge & Tools
+    context_docs: Annotated[List[Dict], operator.add]
+    intermediate_steps: Annotated[List[Dict], operator.add]
+
+    # Internal Logic
+    agent_scratchpad: str
+    next_step: str
+    iteration_count: int
+    cumulative_cost_usd: float   # tracked by Safety Layer
+
+    # Final Payload
+    final_output: Dict[str, Any]  # always one of the 5 OutputPayload types
+
+================================================================================
+Non-Functional Requirements
+================================================================================
+
+Performance: No hard SLA targets at launch. Establish baseline in Alpha using LangFuse
+  trace data, then set targets before Beta.
+
+Scalability: Kubernetes (self-hosted). Each layer is a separate Deployment with independent
+  HPA (Horizontal Pod Autoscaler) configuration. Services communicate via internal ClusterIP.
+
+Testing: 80% unit test coverage minimum per layer. Each layer boundary must have integration
+  tests validating the inter-layer API contract defined above.
+  Test runner: pytest. CI: GitHub Actions.
+
+Security:
+  - All inter-service traffic uses mTLS within the cluster.
+  - Secrets managed via Kubernetes Secrets or external secrets operator (e.g., Vault).
+  - DB user for SQL Executor has SELECT-only permissions. No service account has DDL rights.
+  - OWASP Top 10 reviewed before each phase release.
+
+================================================================================
+Implementation Milestones
+================================================================================
+
+Alpha (The Skeleton):
+  Goal: End-to-end flow proved with mocked data. No production data sources required.
+  Done when ALL of the following are true:
+
+  Core flow:
+    [ ] User can submit a text query in the Chainlit UI and receive a response.
+    [ ] LangGraph flow runs with a dummy retriever node that returns mocked context_docs.
+    [ ] AgentState is correctly passed between all nodes (validated by an integration test).
+    [ ] All 5 OutputPayload types (TEXT, TABLE, PLOT, FILE_DOWNLOAD, ERROR) render correctly in UI.
+
+  Auth & Safety:
+    [ ] Auth layer is wired up (requests without a valid JWT are rejected with 401).
+    [ ] API Key auth path works alongside JWT.
+    [ ] Safety guardrails active: loop limit (>10 iterations routes to failure_summary) and
+        output filter (no system prompts, no raw schema, no PII re-expansion).
+
+  Execution modes:
+    [ ] Mode A (SSE streaming) works end-to-end.
+    [ ] Mode B (async + webhook) works: 202 returned, webhook fires on completion, polling
+        endpoint returns correct status.
+    [ ] Webhook HMAC-SHA256 signature is verified by a test receiver.
+
+  Short-term memory:
+    [ ] Multi-turn conversation within a single thread works: prior messages in the active
+        thread are included in the synthesizer's context window.
+    [ ] History DB schema is provisioned (migrations exist and run cleanly); tables are
+        empty at this stage — write path is stubbed.
+
+  Infrastructure:
+    [ ] CI pipeline (GitHub Actions) runs pytest on every push.
+    [ ] Each layer has ≥80% unit test coverage.
+
+--------------------------------------------------------------------------------
+
+Beta (The Brain + Memory):
+  Goal: Real data, real queries, full memory model, and baseline observability.
+  Done when ALL of the following are true:
+
+  Knowledge Layer:
+    [ ] pgVector is running; at least one document set is indexed per doc_type.
+    [ ] All 5 doc_type values (metric_definition, saved_query, report_template,
+        dashboard_template, raw_document) are represented in the knowledge base.
+    [ ] doc_type pre-filtering is applied by the router before ANN search.
+    [ ] Hybrid retrieval (dense + sparse + RRF) is working end-to-end.
+    [ ] PII scrubbing pipeline is active (email, phone, SSN, NER placeholders verified
+        in stored content).
+
+  Tools:
+    [ ] SQL Executor is live (read-only PostgreSQL; 30s timeout; max 500 rows enforced).
+    [ ] Python Sandbox is active (sandboxed subprocess; no network/filesystem access).
+    [ ] Tool permission checks (user role vs. tool access) are enforced.
+
+  Long-term memory:
+    [ ] History DB write path is live: every completed turn is persisted to threads +
+        messages tables.
+    [ ] History API endpoints are live and auth-gated:
+          GET /api/v1/history/threads (paginated)
+          GET /api/v1/history/threads/{thread_id} (full message log)
+    [ ] Thread resume works: clicking a prior thread in the UI restores its full message
+        log into AgentState via input_parser.
+    [ ] History Panel renders in the Chainlit UI with correct per-user scoping.
+    [ ] 403 is returned if a user requests another user's thread.
+
+  Cost & Safety:
+    [ ] Per-thread cost tracking is live (input + output tokens × model pricing from
+        prices/model_costs.yaml).
+    [ ] Budget kill-switch routes to failure_summary when cumulative_cost_usd exceeds
+        the configured threshold.
+
+  Observability:
+    [ ] LangFuse (self-hosted) is running and capturing a trace for every LangGraph run.
+    [ ] Trace includes: thread_id, user_id, node path, token counts, latency per node.
+    [ ] User feedback (thumbs up/down) is recorded via POST /api/v1/feedback and
+        surfaced in LangFuse.
+
+  Infrastructure:
+    [ ] Integration tests cover all inter-layer API contracts defined in this PRD.
+    [ ] Each layer maintains ≥80% unit test coverage.
+
+--------------------------------------------------------------------------------
+
+V1.0 (Production-Ready):
+  Goal: Hardened, observable, fully administered system ready for intranet deployment.
+  Disposable UI retired.
+  Done when ALL of the following are true:
+
+  Admin & Quotas:
+    [ ] Admin quota API is fully functional:
+          PUT /admin/quotas/{scope_type}/{scope_id} enforces per-user/team/org limits.
+    [ ] Quota reset periods (daily/weekly/monthly/never) are tested for each scope.
+    [ ] HTTP 429 with resets_at is returned correctly on quota breach.
+    [ ] Admin KB mutation endpoints are functional:
+          POST /admin/kb/reindex and PATCH /admin/kb/docs/{doc_id} (enabled toggle).
+
+  Quality & Prompts:
+    [ ] RAGAS scores (Faithfulness, Answer Relevancy, Context Precision) are computed
+        and displayed in the Knowledge Admin dashboard.
+    [ ] Prompt Lab is live with ≥2 versioned prompt variants managed via LangFuse.
+    [ ] A/B traffic split via PROMPT_AB_ROLLOUT env var is verified in staging.
+
+  Security & Hardening:
+    [ ] OWASP Top 10 review completed and sign-off documented.
+    [ ] mTLS is active between all intra-cluster services.
+    [ ] Secrets are managed via Kubernetes Secrets or Vault (no plaintext secrets in
+        config files or environment variables committed to git).
+    [ ] DB user for SQL Executor is confirmed SELECT-only in production.
+    [ ] Webhook secret rotation procedure is documented and tested.
+
+  UI Handover:
+    [ ] Chainlit UI is retired.
+    [ ] Agent Layer is consumed entirely via POST /api/v1/query by the platform UI.
+    [ ] History API is consumed by the platform UI (History Panel parity confirmed).
+    [ ] All Chainlit-specific tests removed; API contract tests cover 100% of
+        response types and all 5 OutputPayload variants.
+
+  Infrastructure:
+    [ ] Each layer has an independent HPA configuration deployed on Kubernetes.
+    [ ] Performance baseline established from LangFuse trace data (p50/p95 latency
+        per node recorded); targets set for next cycle.
+
+================================================================================
+QA Test
+================================================================================
+
+1. Auth Layer
+  1.1 JWT Validation
+    [ ] Valid JWT with correct sub claim is accepted; request reaches Agent Layer.
+    [ ] Expired JWT returns 401.
+    [ ] JWT with missing sub claim returns 401.
+    [ ] Tampered JWT signature returns 401.
+    [ ] Valid JWT is cached in Redis (second request within TTL does not hit JWKS endpoint).
+    [ ] Cache TTL expiry forces re-validation.
+
+  1.2 API Key Validation
+    [ ] Valid API key is accepted and mapped to correct user_id.
+    [ ] Unknown API key returns 401.
+    [ ] Revoked API key returns 401.
+
+  1.3 Quota Enforcement
+    [ ] Request that exceeds max_requests returns 429 with resets_at in ISO8601.
+    [ ] Request that exceeds max_input_tokens returns 429.
+    [ ] User-level quota takes precedence over team and org quotas.
+    [ ] Quota counter resets correctly after configured period (daily/weekly/monthly).
+    [ ] Admin can update quota via PUT /admin/quotas/{scope_type}/{scope_id} and the
+        change is reflected immediately (Redis cache invalidated).
+
+--------------------------------------------------------------------------------
+
+2. UI Layer
+  2.1 Input
+    [ ] Text query is submitted and a response is received.
+    [ ] File upload (CSV, PDF) is accepted; attachment is forwarded as base64 in request body.
+    [ ] Unsupported MIME type is rejected with a clear error message.
+    [ ] Empty query is rejected before hitting the API.
+
+  2.2 Execution Modes
+    [ ] Mode A (SSE): response streams token-by-token; connection closes cleanly on completion.
+    [ ] Mode B (async): UI receives 202 immediately; polls status endpoint; displays result
+        when status transitions to "done".
+    [ ] Mode B: status endpoint returns "running" while agent is in progress.
+    [ ] Mode B: status endpoint returns "failed" on agent error; error payload is rendered.
+    [ ] Mode B: status endpoint returns "webhook_failed" when webhook delivery exhausted
+        retries; result is still accessible via polling.
+
+  2.3 Rich Rendering
+    [ ] TEXT payload renders as formatted Markdown.
+    [ ] TABLE payload renders as a Markdown table with correct columns and rows.
+    [ ] PLOT payload renders as an interactive Plotly chart.
+    [ ] FILE_DOWNLOAD payload renders as a downloadable link; file content matches base64.
+    [ ] ERROR payload renders a human-readable message with recoverable flag respected.
+
+  2.4 History Panel
+    [ ] Panel loads on session start and lists the authenticated user's past threads only.
+    [ ] Threads are sorted by last_message_at descending.
+    [ ] Pagination loads additional threads when scrolling (next_cursor is consumed correctly).
+    [ ] Thread title displays the first 80 characters of the opening user message.
+    [ ] Clicking a thread restores the full message log and the user can continue the conversation.
+    [ ] User A cannot see User B's threads (403 returned and panel shows no cross-user data).
+
+  2.5 Feedback
+    [ ] Thumbs-up posts { thread_id, rating: 1, user_id } to POST /api/v1/feedback.
+    [ ] Thumbs-down posts { thread_id, rating: -1, user_id }.
+    [ ] Feedback event appears in LangFuse trace for the corresponding thread.
+
+--------------------------------------------------------------------------------
+
+3. Knowledge Layer
+  3.1 Ingestion
+    [ ] S3 connector ingests documents and populates the documents table.
+    [ ] Local filesystem connector ingests documents correctly.
+    [ ] PostgreSQL connector ingests documents correctly.
+    [ ] doc_type is set correctly per connector configuration at ingest time.
+    [ ] doc_type can be overridden via PATCH /admin/kb/docs/{doc_id}.
+    [ ] Chunking produces chunks of ≤512 tokens with 64-token overlap.
+    [ ] Embedding dimensions match the configured model (default: 1536).
+
+  3.2 PII Scrubbing
+    [ ] Email addresses in source content are replaced with [EMAIL] before storage.
+    [ ] Phone numbers (E.164 and common formats) are replaced with [PHONE].
+    [ ] SSN patterns are replaced with [SSN].
+    [ ] Person names detected by spaCy NER are replaced with [PERSON].
+    [ ] No original PII value is present in the stored content column.
+    [ ] Placeholders are not re-expanded in agent output (output filter catches any leak).
+
+  3.3 Retrieval
+    [ ] Dense search returns semantically similar chunks for a natural language query.
+    [ ] Sparse (full-text) search returns keyword-matching chunks.
+    [ ] Hybrid RRF merges both result sets; top-5 chunks are returned by default.
+    [ ] doc_type pre-filter correctly restricts results (e.g., metric_definition query
+        returns no dashboard_template chunks).
+    [ ] Disabled documents (enabled = FALSE) are excluded from all retrieval results.
+    [ ] POST /admin/kb/reindex triggers re-ingestion for the specified source_id.
+
+--------------------------------------------------------------------------------
+
+4. Agent Layer
+  4.1 State & Routing
+    [ ] AgentState fields are correctly populated and passed through all nodes.
+    [ ] router correctly classifies "sql" queries (structured data questions).
+    [ ] router correctly classifies "vector" queries (unstructured document questions).
+    [ ] router correctly classifies "hybrid" queries and both retriever branches run.
+    [ ] router emits "clarify" when query is ambiguous; agent asks a follow-up question.
+    [ ] next_step transitions are correct for each classification outcome.
+
+  4.2 Short-Term Memory
+    [ ] Second turn in a thread includes the first turn's context in the synthesizer call.
+    [ ] Third turn references context from both prior turns correctly.
+    [ ] Context window is not exceeded for long threads (truncation or summarization applies).
+
+  4.3 Long-Term Memory
+    [ ] Every completed turn is written to the History DB (threads + messages tables).
+    [ ] Thread status in History DB transitions: running → done on success, running → failed on error.
+    [ ] Resuming a thread via the UI seeds AgentState with the full prior message log.
+    [ ] Resumed thread continues coherently (agent references prior turns in new responses).
+
+  4.4 Async Execution
+    [ ] Agent run is enqueued (Celery + Redis) when webhook_url is present.
+    [ ] Agent Layer returns 202 immediately without waiting for completion.
+    [ ] Webhook POST fires with correct OutputPayload on completion.
+    [ ] Webhook POST fires with ERROR payload on agent failure.
+    [ ] Retry policy fires 3 times (1s, 4s, 16s) on webhook delivery failure before
+        marking thread as "webhook_failed".
+
+--------------------------------------------------------------------------------
+
+5. Tool Layer
+  5.1 SQL Executor
+    [ ] Valid SELECT query returns correct { columns, rows, row_count }.
+    [ ] Query exceeding 30-second timeout returns status: "timeout" in ToolResult.
+    [ ] Result set exceeding 500 rows is truncated to 500; row_count reflects actual count.
+    [ ] INSERT / UPDATE / DELETE / DDL statements are rejected (read-only user enforced).
+    [ ] SQL injection attempt in user query does not execute malicious SQL.
+    [ ] User without analyst role is denied execution (tool permission check).
+
+  5.2 Python Sandbox
+    [ ] Valid Python snippet executes and stdout is captured and returned.
+    [ ] Snippet attempting network access raises an exception (no outbound calls).
+    [ ] Snippet attempting filesystem write raises an exception.
+    [ ] Snippet importing a restricted builtin (e.g., os.system) is blocked.
+    [ ] Long-running snippet is terminated after the configured timeout.
+
+  5.3 Tool Result Schema
+    [ ] All tools return a ToolResult with tool_name, status, data, error_msg, tokens_used.
+    [ ] error_msg is an empty string on success (not null or missing).
+
+--------------------------------------------------------------------------------
+
+6. Safety & Guardrail Layer
+    [ ] Agent with iteration_count > 10 is force-routed to failure_summary node.
+    [ ] failure_summary node returns an ERROR OutputPayload (not a raw exception).
+    [ ] cumulative_cost_usd exceeding the budget threshold triggers failure_summary.
+    [ ] Cost formula is applied correctly: (input_tokens × input_price) +
+        (output_tokens × output_price) using prices/model_costs.yaml.
+    [ ] Output filter strips raw system prompt content from final output.
+    [ ] Output filter strips internal table/column names from final output.
+    [ ] Output filter prevents [EMAIL] / [PHONE] / [SSN] placeholders from being
+        re-expanded into real values.
+
+--------------------------------------------------------------------------------
+
+7. Output Handler
+    [ ] Raw SQL ToolResult is mapped to a TABLE OutputPayload correctly.
+    [ ] LLM text response is mapped to a TEXT OutputPayload.
+    [ ] Plotly JSON from Python Sandbox is mapped to a PLOT OutputPayload.
+    [ ] File content is mapped to a FILE_DOWNLOAD OutputPayload with correct mime_type.
+    [ ] Any unhandled error path produces an ERROR OutputPayload, never a raw exception.
+    [ ] No raw ToolResult object ever reaches the UI (only typed OutputPayload).
+
+--------------------------------------------------------------------------------
+
+8. Webhook Security
+    [ ] X-Webhook-Signature header is present on every webhook delivery.
+    [ ] Signature is HMAC-SHA256(secret, thread_id + "." + body); test receiver validates.
+    [ ] Delivery with a mismatched signature is rejected by the test receiver with 401.
+    [ ] Webhook secret is stored hashed; plaintext secret is never logged or returned by API.
+
+--------------------------------------------------------------------------------
+
+9. End-to-End Scenario Tests
+    [ ] E2E-01 (SQL KPI): User asks "What was last quarter's revenue by region?" →
+        router classifies "sql" → SQL Executor runs → TABLE payload returned and rendered.
+    [ ] E2E-02 (Vector doc): User asks "How is MRR defined?" →
+        router classifies "vector" with doc_type=metric_definition → top-5 chunks retrieved
+        → TEXT payload with accurate definition returned.
+    [ ] E2E-03 (Hybrid): User asks "Show me the report template for churn and the SQL
+        behind it" → router classifies "hybrid" → both branches run → merged result returned.
+    [ ] E2E-04 (Multi-turn): User asks a question, receives answer, then asks a follow-up
+        that references the prior answer → agent responds coherently using short-term memory.
+    [ ] E2E-05 (Thread resume): User ends session, returns the next day, clicks prior thread
+        → full history loaded → follow-up question references prior session context correctly.
+    [ ] E2E-06 (Quota breach): User exhausts request quota → next request returns 429 →
+        resets_at timestamp is accurate → quota resets and requests succeed after reset.
+    [ ] E2E-07 (Async webhook): Developer submits query with webhook_url via API →
+        202 received → polls status → webhook fires with signed payload on completion.
+    [ ] E2E-08 (Auth rejection): Request with no token returns 401 →
+        request with expired token returns 401 → request with valid token proceeds.
+    [ ] E2E-09 (Budget kill): Thread accumulates cost exceeding budget threshold →
+        agent routes to failure_summary → ERROR payload returned → thread marked failed.
+    [ ] E2E-10 (PII safety): Document containing email and phone is ingested → stored
+        content shows [EMAIL] and [PHONE] → agent response never contains original PII.

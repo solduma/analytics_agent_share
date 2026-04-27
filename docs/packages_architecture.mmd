@@ -1,0 +1,75 @@
+flowchart TB
+    classDef uiPkg fill:#fff9db,stroke:#b08900,color:#3a2f00,stroke-width:1px;
+    classDef agentPkg fill:#e7f5ff,stroke:#1c7ed6,color:#0b3d62,stroke-width:1px;
+    classDef dbPkg fill:#f1f3f5,stroke:#868e96,color:#343a40,stroke-width:1px;
+    classDef uiUnit fill:#fffdf0,stroke:#d4a017,color:#3a2f00,stroke-width:1px;
+    classDef agentUnit fill:#f4faff,stroke:#4dabf7,color:#0b3d62,stroke-width:1px;
+    classDef dbUnit fill:#f8f9fa,stroke:#adb5bd,color:#343a40,stroke-width:1px;
+
+    subgraph UI["UI 패키지 (packages/ui, 사용자 화면과 상호작용 담당)"]
+        direction TB
+        UI_APP["Chainlit UI 런타임 app.py"]:::uiUnit
+        UI_VIEW["렌더링 계층 custom elements + frontend"]:::uiUnit
+        UI_APP -->|"UI 이벤트 렌더링 전달"| UI_VIEW
+    end
+    class UI uiPkg
+
+    subgraph API["API 패키지 (packages/api, HTTP/SSE 채팅 인터페이스 제공)"]
+        direction TB
+        API_MAIN["FastAPI 서비스 main.py"]:::agentUnit
+        API_CHAT["채팅 API 계층 REST + SSE"]:::agentUnit
+        API_MAIN -->|"엔드포인트 노출"| API_CHAT
+    end
+    class API agentPkg
+
+    subgraph WORKER["Worker 패키지 (packages/worker, 비동기 분석 오케스트레이션 실행)"]
+        direction TB
+        WK_ENTRY["Celery 워커 진입점 worker.py"]:::agentUnit
+        WK_GRAPH["LangGraph 오케스트레이터 graph.py"]:::agentUnit
+        WK_HISTORY["히스토리 노드 history_loader + history_saver"]:::agentUnit
+        WK_NODES["업무 노드 계층 planner + reviewer + skill_router"]:::agentUnit
+        WK_TOOLS["도구 계층 sql + query + viz + rag + files"]:::agentUnit
+        WK_ENTRY -->|"큐 작업 수신 후 그래프 시작"| WK_GRAPH
+        WK_GRAPH -->|"히스토리 노드 실행 조정"| WK_HISTORY
+        WK_GRAPH -->|"업무 노드 실행 조정"| WK_NODES
+        WK_NODES -->|"필요 도구 호출"| WK_TOOLS
+    end
+    class WORKER agentPkg
+
+    subgraph WEAVIATE["내부 저장소 Weaviate (벡터 검색과 메모리 저장)"]
+        direction TB
+        WEAVIATE_DB["Weaviate 인스턴스"]:::dbUnit
+    end
+    class WEAVIATE dbPkg
+
+    subgraph SQLITE["내부 저장소 SQLite (Chainlit 스레드 히스토리 저장)"]
+        direction TB
+        SQLITE_DB["SQLite 파일 DB"]:::dbUnit
+    end
+    class SQLITE dbPkg
+
+    subgraph CORE["Core 패키지 (packages/core, 공통 계약과 유틸 제공)"]
+        direction TB
+        CORE_STATE["공통 계약 state.py ChatRequest + ChatResponse + GraphState"]:::agentUnit
+        CORE_UTILS["공통 유틸 agent_logger + schemas + security"]:::agentUnit
+        CORE_STATE -->|"공통 계약 기반 유틸 동작"| CORE_UTILS
+    end
+    class CORE agentPkg
+
+    UI_APP -->|"채팅 요청 전송"| API_CHAT
+    API_CHAT -->|"SSE 토큰 이벤트 반환"| UI_VIEW
+
+    API_CHAT -->|"비동기 작업 전달"| WK_ENTRY
+    WK_ENTRY -->|"작업 결과 반환"| API_CHAT
+
+    WK_TOOLS -->|"임베딩 문서 저장 갱신"| WEAVIATE_DB
+    WEAVIATE_DB -->|"검색 컨텍스트 제공"| WK_TOOLS
+
+    UI_APP -->|"이력 저장 조회"| SQLITE_DB
+    WK_HISTORY -->|"이력 읽기 기록"| SQLITE_DB
+
+    UI_APP -. "공통 타입 설정 참조" .-> CORE_STATE
+    API_MAIN -. "공통 요청 응답 계약 참조" .-> CORE_STATE
+    WK_GRAPH -. "GraphState 계약 참조" .-> CORE_STATE
+    WK_NODES -. "공통 유틸 참조" .-> CORE_UTILS
+    WK_TOOLS -. "공통 유틸 참조" .-> CORE_UTILS

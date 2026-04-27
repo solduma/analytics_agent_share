@@ -1,0 +1,98 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Virtual environments
+.chainlit/
+!packages/ui/src/analytics_agent_ui/.chainlit/
+packages/ui/src/analytics_agent_ui/.chainlit/*
+!packages/ui/src/analytics_agent_ui/.chainlit/config.toml
+packages/ui/src/analytics_agent_ui/db/*.db
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# uv
+.python-version
+
+# FastAPI / SQLite
+*.db
+*.sqlite3
+db/chainlit.db
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+*.ipynb
+
+# LangChain configurations
+langchain.yaml
+langchain/*.yaml
+
+# Logs
+logs/*.jsonl
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Node / npm
+node_modules/
+package-lock.json
+
+# Allow frontend build config
+!packages/ui/frontend/package.json
+!packages/ui/frontend/package-lock.json
+
+# Environment variables
+.env
+.agents
+.analytics_agent_security/
+packages/core/.analytics_agent_security/
+
+# MCP configuration (may contain API keys)
+.mcp.json
+
+# Claude Code local state (not shared)
+.claude/
+
+# Local tool artifacts
+.playwright-mcp/
+.files/
+packages/ui/src/analytics_agent_ui/.files/
+
+# Editor directories and files
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# OS specific
+.DS_Store
+Thumbs.db
+chainlit.db
+
+
+# redis
+dump.rdb
+
+# Chainlit local uploads/cache
+packages/ui/src/analytics_agent_ui/.files/
+
+# Chroma local persistence
+db/chromadb/data/
+db/chromadb/dev/.chroma_dev/
+db/chromadb/dev/integrity_report.*

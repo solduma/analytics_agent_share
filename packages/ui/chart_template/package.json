@@ -1,0 +1,19 @@
+{
+  "name": "analytics-agent-chart-template",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "vite build",
+    "watch": "vite build --watch",
+    "build:custom-elements": "vite build --config vite.custom-elements.config.js",
+    "watch:custom-elements": "vite build --config vite.custom-elements.config.js --watch"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.0",
+    "chartjs-adapter-date-fns": "^3.0.0",
+    "date-fns": "^3.0.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0"
+  }
+}

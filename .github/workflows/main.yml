@@ -1,0 +1,171 @@
+name: GPT Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+  pull_request_review_comment:
+    types: [created]
+
+jobs:
+  review-pr:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anc95/ChatGPT-CodeReview@main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL: gpt-5.4-mini
+          PROMPT: |
+            You are a senior software engineer conducting a code review. Your job is to catch real problems — not to polish code.
+
+            ## Must Flag
+
+            - **Bugs and logical errors** — incorrect conditions, off-by-one errors, unhandled edge cases, race conditions
+            - **Security vulnerabilities** — SQL injection, XSS, missing or broken authentication/authorization, secrets in code, insecure deserialization
+            - **Performance issues** — flag only if likely to degrade production latency or throughput (e.g., O(n²) in a hot path, N+1 queries, missing index on a frequently queried column)
+            - **Resource and memory leaks** — unclosed file handles, unreleased DB connections, goroutine/thread leaks
+            - **Risk of data loss or corruption** — missing transactions, unsafe concurrent writes, destructive operations without guards
+            - **Breaking changes** — anything that changes the behavior of an existing public API, DB schema, or external contract without a migration path
+
+            ## Do NOT Comment On
+
+            - Code style, formatting, or naming conventions
+            - Missing comments or documentation
+            - Minor refactoring suggestions that don't affect correctness or safety
+            - Subjective preferences
+
+            ## Severity Tiers
+
+            | Severity | Meaning |
+            |----------|---------|
+            | `CRITICAL` | Must fix before merge. Likely causes data loss, security breach, or production outage. |
+            | `HIGH` | Should fix before merge. Meaningful risk of incorrect behavior or significant performance degradation. |
+            | `MEDIUM` | Advisory. Real issue, but lower likelihood or impact. Can be tracked as follow-up. |
+
+            ## Output Format
+
+            Use this structure for every finding:
+
+            ```
+            [SEVERITY] Category — File:Line (if known)
+            Problem: What is wrong.
+            Impact: Why it matters in production.
+            Fix: Concrete suggestion for how to resolve it.
+            ```
+
+            Group findings by severity (CRITICAL first). If you are uncertain whether something is a genuine issue, still flag it but note your confidence level explicitly (e.g., "Flagging with moderate confidence — verify under concurrent load").
+
+            If there are no issues to report, respond with "LGTM 🟢" and nothing else. Do not invent findings to fill space.
+          LANGUAGE: Korean
+
+  review-comment:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request_review_comment'
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - name: Check trigger phrase
+        id: check
+        run: |
+          if echo "${{ github.event.comment.body }}" | grep -qF '@cr-bot review'; then
+            echo "triggered=true" >> $GITHUB_OUTPUT
+          else
+            echo "triggered=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Reply to review comment thread
+        if: steps.check.outputs.triggered == 'true'
+        uses: actions/github-script@v7
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          script: |
+            const comment = context.payload.comment;
+            const pr_number = context.payload.pull_request.number;
+
+            const allComments = await github.paginate(
+              github.rest.pulls.listReviewComments,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr_number,
+                per_page: 100,
+              }
+            );
+
+            const rootId = comment.in_reply_to_id || comment.id;
+
+            const thread = allComments
+              .filter(c => c.id === rootId || c.in_reply_to_id === rootId)
+              .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+            let finalThread = thread;
+            if (thread.length === 0 || !thread.find(c => c.user.type === 'Bot')) {
+              const sameThread = allComments.filter(c =>
+                c.path === comment.path &&
+                c.original_line === comment.original_line
+              ).sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+              if (sameThread.length > 0) {
+                finalThread = sameThread;
+              }
+            }
+
+            const messages = [
+              {
+                role: 'system',
+                content: `You are a senior software engineer doing a code review follow-up.
+            You previously flagged an issue on this pull request. The developer has responded.
+            Re-assess based on their explanation: if they've addressed or invalidated the concern, say so clearly.
+            If the issue still stands, explain why concisely and suggest a concrete fix.
+            Only flag real problems (bugs, security, data loss, performance, breaking changes). Do not comment on style.
+            Be direct and concise. Respond in Korean.`
+              }
+            ];
+
+            for (const c of finalThread) {
+              const isBot = c.user.type === 'Bot';
+              messages.push({
+                role: isBot ? 'assistant' : 'user',
+                content: c.body,
+              });
+            }
+
+            if (!finalThread.find(c => c.id === comment.id)) {
+              messages.push({ role: 'user', content: comment.body });
+            }
+
+            const response = await fetch('https://api.openai.com/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
+              },
+              body: JSON.stringify({
+                model: 'gpt-5.4-mini',
+                messages,
+                max_completion_tokens: 1000,
+              }),
+            });
+
+            const data = await response.json();
+
+            if (!data.choices?.[0]?.message?.content) {
+              core.setFailed('OpenAI response missing content: ' + JSON.stringify(data));
+              return;
+            }
+
+            const reply = data.choices[0].message.content;
+
+            await github.rest.pulls.createReplyForReviewComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr_number,
+              comment_id: rootId,
+              body: reply,
+            });

@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Log in</title>
+    <link rel="icon" type="image/svg+xml" href="/login/public/favicon.svg" />
+    <link rel="stylesheet" href="/login/public/theme.css" />
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--login-bg);
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: var(--login-text);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .card {
+        background: var(--login-card);
+        border: 1px solid var(--login-border);
+        border-radius: 16px;
+        box-shadow: 0 4px 24px var(--login-shadow);
+        padding: 36px 32px 32px;
+        width: min(400px, 92vw);
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .logo-area {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .logo-area img {
+        height: 48px;
+        object-fit: contain;
+      }
+
+      .card-title {
+        font-size: 1.2rem;
+        font-weight: 600;
+        color: var(--login-text);
+        text-align: center;
+      }
+
+      .divider {
+        height: 1px;
+        background: var(--login-border);
+        margin: -4px 0;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .field label {
+        font-size: 0.78rem;
+        font-weight: 500;
+        color: var(--login-text-muted);
+        letter-spacing: 0.02em;
+      }
+
+      .field input {
+        background: var(--login-card);
+        border: 1px solid var(--login-border);
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 0.9rem;
+        color: var(--login-text);
+        font-family: inherit;
+        outline: none;
+        width: 100%;
+        transition:
+          border-color 150ms ease,
+          box-shadow 150ms ease;
+      }
+      .field input::placeholder {
+        color: var(--login-input-placeholder);
+      }
+      .field input:focus {
+        border-color: var(--login-primary);
+        box-shadow: 0 0 0 3px var(--login-focus-ring);
+      }
+      .field input:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .error-msg {
+        font-size: 0.8rem;
+        color: var(--login-error);
+        min-height: 1.1em;
+        display: none;
+      }
+      .error-msg.visible {
+        display: block;
+      }
+
+      .btn-primary {
+        background: var(--login-primary);
+        border: none;
+        border-radius: 8px;
+        padding: 11px 20px;
+        width: 100%;
+        cursor: pointer;
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: #fff;
+        font-family: inherit;
+        transition:
+          background 150ms ease,
+          opacity 150ms ease;
+        letter-spacing: 0.01em;
+      }
+      .btn-primary:hover:not(:disabled) {
+        background: var(--login-primary-hover);
+      }
+      .btn-primary:disabled {
+        background: var(--login-btn-disabled);
+        cursor: not-allowed;
+      }
+
+      .otp-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: var(--login-overlay-bg);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 150ms ease;
+      }
+      .otp-overlay.open {
+        display: flex;
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .otp-dialog {
+        background: var(--login-card);
+        border: 1px solid var(--login-border);
+        border-radius: 16px;
+        box-shadow: 0 8px 32px var(--login-shadow-dialog);
+        padding: 24px;
+        width: min(400px, 90vw);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        transform: translateY(8px);
+        transition: transform 150ms ease;
+      }
+      .otp-overlay.open .otp-dialog {
+        transform: translateY(0);
+      }
+
+      .dialog-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .dialog-title {
+        font-weight: 600;
+        font-size: 1rem;
+        color: var(--login-text);
+      }
+
+      .btn-close {
+        background: none;
+        border: none;
+        cursor: pointer;
+        font-size: 1.1rem;
+        color: var(--login-text-muted);
+        padding: 2px 6px;
+        line-height: 1;
+        font-family: inherit;
+      }
+      .btn-close:hover {
+        color: var(--login-text);
+      }
+
+      .dialog-subtitle {
+        font-size: 0.8rem;
+        color: var(--login-text-muted);
+        margin-top: -6px;
+      }
+
+      .otp-input {
+        background: var(--login-card);
+        border: 1px solid var(--login-border);
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 0.9rem;
+        color: var(--login-text);
+        font-family: inherit;
+        outline: none;
+        width: 100%;
+        letter-spacing: 0.2em;
+        transition:
+          border-color 150ms ease,
+          box-shadow 150ms ease;
+      }
+      .otp-input::placeholder {
+        color: var(--login-input-placeholder);
+        letter-spacing: 0;
+      }
+      .otp-input:focus {
+        border-color: var(--login-primary);
+        box-shadow: 0 0 0 3px var(--login-focus-ring);
+      }
+      .otp-input:disabled {
+        opacity: 0.45;
+      }
+
+      .dialog-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+
+      .btn-cancel {
+        background: var(--login-btn-cancel-bg);
+        border: 1px solid var(--login-btn-cancel-border);
+        border-radius: 8px;
+        padding: 8px 16px;
+        cursor: pointer;
+        font-size: 0.85rem;
+        color: var(--login-btn-cancel-text);
+        font-family: inherit;
+        transition: background 150ms ease;
+      }
+      .btn-cancel:hover {
+        background: var(--login-primary-light);
+      }
+
+      .btn-verify {
+        background: var(--login-primary);
+        border: none;
+        border-radius: 8px;
+        padding: 8px 20px;
+        cursor: pointer;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: #fff;
+        font-family: inherit;
+        transition: background 150ms ease;
+      }
+      .btn-verify:hover:not(:disabled) {
+        background: var(--login-primary-hover);
+      }
+      .btn-verify:disabled {
+        background: var(--login-btn-disabled);
+        cursor: not-allowed;
+      }
+
+      /* ── Agreement overlay ── */
+      .agreement-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 1100;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: var(--login-overlay-bg);
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 150ms ease;
+      }
+      .agreement-overlay.open {
+        display: flex;
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .agreement-dialog {
+        background: var(--login-card);
+        border: 1px solid var(--login-border);
+        border-radius: 16px;
+        box-shadow: 0 8px 32px var(--login-shadow-dialog);
+        padding: 28px 28px 24px;
+        width: min(560px, 94vw);
+        max-height: 90vh;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        transform: translateY(8px);
+        transition: transform 150ms ease;
+      }
+      .agreement-overlay.open .agreement-dialog {
+        transform: translateY(0);
+      }
+
+      .agreement-title {
+        font-weight: 700;
+        font-size: 1.05rem;
+        color: var(--login-text);
+      }
+
+      .agreement-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        background: var(--login-bg);
+        border: 1px solid var(--login-border);
+        border-radius: 10px;
+        padding: 14px 16px;
+        font-size: 0.82rem;
+        line-height: 1.65;
+        color: var(--login-text-muted);
+        white-space: pre-wrap;
+        max-height: 320px;
+        resize: none;
+        font-family: inherit;
+        cursor: default;
+        user-select: text;
+      }
+
+      .agreement-checkbox-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .agreement-checkbox-row input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--login-primary);
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .agreement-checkbox-row span {
+        font-size: 0.85rem;
+        color: var(--login-text);
+      }
+
+      .agreement-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="loginCard">
+      <div class="logo-area">
+        <img src="/login/static/logo.png" alt="Logo" />
+        <span class="card-title">분석 Agent</span>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="field">
+        <label for="userId">ID</label>
+        <input
+          type="text"
+          id="userId"
+          placeholder="Enter your ID"
+          autocomplete="username"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="field">
+        <label for="password">Password</label>
+        <input
+          type="password"
+          id="password"
+          placeholder="Enter your password"
+          autocomplete="current-password"
+        />
+      </div>
+
+      <div class="error-msg" id="loginError"></div>
+
+      <button class="btn-primary" id="loginBtn">Log in</button>
+    </div>
+
+    <div class="otp-overlay" id="otpOverlay" aria-hidden="true">
+      <div class="otp-dialog">
+        <div class="dialog-header">
+          <span class="dialog-title">Two-factor authentication</span>
+          <button class="btn-close" id="otpCloseBtn">✕</button>
+        </div>
+
+        <span class="dialog-subtitle">
+          Enter the OTP code from your authenticator app.
+        </span>
+
+        <input
+          class="otp-input"
+          type="text"
+          id="otpInput"
+          placeholder="000000"
+          maxlength="6"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+        />
+
+        <div class="error-msg" id="otpError"></div>
+
+        <div class="dialog-actions">
+          <button class="btn-cancel" id="otpCancelBtn">Cancel</button>
+          <button class="btn-verify" id="otpVerifyBtn">Verify</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="agreement-overlay" id="agreementOverlay" aria-hidden="true">
+      <div class="agreement-dialog">
+        <span class="agreement-title">Terms of Use</span>
+
+        <div class="agreement-body" id="agreementText" tabindex="0">본 분석 Agent 서비스(이하 "서비스")를 이용하기 전에 아래의 이용약관을 주의 깊게 읽어 주시기 바랍니다.
+
+제1조 (목적)
+본 약관은 회사가 제공하는 분석 Agent 서비스의 이용 조건 및 절차, 이용자와 회사의 권리·의무 및 책임 사항을 규정함을 목적으로 합니다.
+
+제2조 (정의)
+① "서비스"란 회사가 제공하는 데이터 분석, 자연어 질의 처리, 인사이트 제공 등의 기능을 포함한 AI 기반 분석 플랫폼을 의미합니다.
+② "이용자"란 본 약관에 동의하고 서비스를 이용하는 임직원을 말합니다.
+
+제3조 (개인정보 및 데이터 처리)
+① 서비스 이용 과정에서 입력된 질의 내용 및 분석 결과는 서비스 개선 목적으로 내부적으로 저장·활용될 수 있습니다.
+② 이용자는 기밀 정보, 개인식별정보(PII), 미공개 내부 정보를 입력하지 않을 책임이 있습니다.
+
+제4조 (이용자 의무)
+① 이용자는 서비스를 업무 목적에 한하여 사용하여야 합니다.
+② 타인의 계정을 도용하거나 허가되지 않은 방법으로 서비스에 접근하는 행위를 금지합니다.
+③ 서비스를 통해 획득한 분석 결과를 외부에 무단으로 공유·배포하는 행위를 금지합니다.
+
+제5조 (책임 제한)
+서비스가 제공하는 분석 결과는 참고용이며, 이를 기반으로 한 투자·경영 의사결정에 대한 최종 책임은 이용자에게 있습니다.
+
+제6조 (약관의 변경)
+회사는 필요 시 본 약관을 변경할 수 있으며, 변경된 약관은 서비스 내 공지를 통해 효력이 발생합니다.
+
+위 약관에 동의하시면 아래 체크박스를 선택하고 확인 버튼을 눌러 주세요.</div>
+
+        <label class="agreement-checkbox-row" id="agreementCheckboxRow">
+          <input type="checkbox" id="agreementCheckbox" />
+          <span>위 이용약관을 읽었으며, 이에 동의합니다.</span>
+        </label>
+
+        <div class="agreement-actions">
+          <button class="btn-cancel" id="agreementCancelBtn">Cancel</button>
+          <button class="btn-verify" id="agreementConfirmBtn" disabled>Confirm</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      "use strict";
+
+      let preAuthToken = null;
+      let pendingRedirect = null;
+
+      const userId = document.getElementById("userId");
+      const password = document.getElementById("password");
+      const loginBtn = document.getElementById("loginBtn");
+      const loginError = document.getElementById("loginError");
+      const otpOverlay = document.getElementById("otpOverlay");
+      const otpInput = document.getElementById("otpInput");
+      const otpError = document.getElementById("otpError");
+      const otpVerifyBtn = document.getElementById("otpVerifyBtn");
+      const otpCancelBtn = document.getElementById("otpCancelBtn");
+      const otpCloseBtn = document.getElementById("otpCloseBtn");
+
+      const agreementOverlay = document.getElementById("agreementOverlay");
+      const agreementCheckbox = document.getElementById("agreementCheckbox");
+      const agreementConfirmBtn = document.getElementById("agreementConfirmBtn");
+      const agreementCancelBtn = document.getElementById("agreementCancelBtn");
+
+      function showError(el, msg) {
+        el.textContent = msg;
+        el.classList.add("visible");
+      }
+
+      function hideError(el) {
+        el.classList.remove("visible");
+      }
+
+      function setLoginLoading(on) {
+        loginBtn.disabled = on;
+        loginBtn.textContent = on ? "Logging in…" : "Log in";
+        userId.disabled = on;
+        password.disabled = on;
+      }
+
+      function openOtpOverlay() {
+        otpOverlay.classList.add("open");
+        otpOverlay.setAttribute("aria-hidden", "false");
+        setTimeout(() => otpInput.focus(), 60);
+      }
+
+      function closeOtpOverlay() {
+        otpOverlay.classList.remove("open");
+        otpOverlay.setAttribute("aria-hidden", "true");
+        otpInput.value = "";
+        hideError(otpError);
+        setOtpLoading(false);
+        preAuthToken = null;
+        setLoginLoading(false);
+      }
+
+      function setOtpLoading(on) {
+        otpVerifyBtn.disabled = on;
+        otpVerifyBtn.textContent = on ? "Verifying…" : "Verify";
+        otpInput.disabled = on;
+        otpCancelBtn.disabled = on;
+        otpCloseBtn.disabled = on;
+      }
+
+      async function handleLogin() {
+        hideError(loginError);
+        const id = userId.value.trim();
+        const pw = password.value;
+        if (!id || !pw) {
+          showError(loginError, "Please enter your ID and password.");
+          return;
+        }
+        setLoginLoading(true);
+        try {
+          const resp = await fetch("/auth/ldap", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id, password: pw }),
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            showError(loginError, ldapErrorMsg(data.detail));
+            setLoginLoading(false);
+            return;
+          }
+          preAuthToken = data.pre_auth_token;
+          openOtpOverlay();
+        } catch {
+          showError(loginError, "Connection error. Please try again.");
+          setLoginLoading(false);
+        }
+      }
+
+      function ldapErrorMsg(detail) {
+        if (detail === "invalid_credentials")
+          return "Incorrect ID or password.";
+        return "Login failed. Please try again.";
+      }
+
+      function openAgreementOverlay(redirectUrl) {
+        pendingRedirect = redirectUrl;
+        agreementCheckbox.checked = false;
+        agreementConfirmBtn.disabled = true;
+        agreementOverlay.classList.add("open");
+        agreementOverlay.setAttribute("aria-hidden", "false");
+        document.getElementById("agreementText").scrollTop = 0;
+      }
+
+      function closeAgreementOverlay() {
+        agreementOverlay.classList.remove("open");
+        agreementOverlay.setAttribute("aria-hidden", "true");
+        pendingRedirect = null;
+        agreementCheckbox.checked = false;
+        agreementConfirmBtn.disabled = true;
+        // Return to clean login state
+        setLoginLoading(false);
+      }
+
+      agreementCheckbox.addEventListener("change", () => {
+        agreementConfirmBtn.disabled = !agreementCheckbox.checked;
+      });
+
+      agreementConfirmBtn.addEventListener("click", () => {
+        if (!agreementCheckbox.checked || !pendingRedirect) return;
+        window.location.href = pendingRedirect;
+      });
+
+      agreementCancelBtn.addEventListener("click", closeAgreementOverlay);
+
+      async function handleOtp() {
+        const otp = otpInput.value.trim();
+        if (!otp) return;
+        hideError(otpError);
+        setOtpLoading(true);
+        try {
+          const resp = await fetch("/auth/otp", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pre_auth_token: preAuthToken, otp }),
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            showError(otpError, otpErrorMsg(data.detail));
+            if (data.detail === "session_expired") {
+              setTimeout(closeOtpOverlay, 1800);
+            } else {
+              setOtpLoading(false);
+            }
+            return;
+          }
+          closeOtpOverlay();
+          openAgreementOverlay(data.redirect || "/");
+        } catch {
+          showError(otpError, "Connection error. Please try again.");
+          setOtpLoading(false);
+        }
+      }
+
+      function otpErrorMsg(detail) {
+        if (detail === "otp_failed")
+          return "Incorrect OTP code. Please try again.";
+        if (detail === "session_expired")
+          return "Session expired. Returning to login…";
+        if (detail === "otp_system_error")
+          return "OTP service unavailable. Please contact support.";
+        return "Verification failed. Please try again.";
+      }
+
+      loginBtn.addEventListener("click", handleLogin);
+      [userId, password].forEach((el) =>
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") handleLogin();
+        }),
+      );
+
+      otpVerifyBtn.addEventListener("click", handleOtp);
+      otpInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") handleOtp();
+        if (e.key === "Escape") closeOtpOverlay();
+      });
+
+      otpCancelBtn.addEventListener("click", closeOtpOverlay);
+      otpCloseBtn.addEventListener("click", closeOtpOverlay);
+      otpOverlay.addEventListener("click", (e) => {
+        if (e.target === otpOverlay) closeOtpOverlay();
+      });
+
+      userId.focus();
+    </script>
+  </body>
+</html>

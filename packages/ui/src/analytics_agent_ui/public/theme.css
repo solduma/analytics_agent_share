@@ -1,0 +1,84 @@
+/* Login page color tokens — hex values usable outside the Chainlit runtime */
+:root {
+  --login-primary:           #5b95e1;
+  --login-primary-hover:     #3f7fd4;
+  --login-primary-light:     #1e3a5a;
+  --login-bg:                #161b22;
+  --login-card:              #212831;
+  --login-border:            #303741;
+  --login-focus-ring:        rgba(91, 149, 225, 0.25);
+  --login-text:              #ededed;
+  --login-text-muted:        #a6a6a6;
+  --login-input-placeholder: #6b7d94;
+  --login-btn-cancel-bg:     #2a3342;
+  --login-btn-cancel-border: #303741;
+  --login-btn-cancel-text:   #a6a6a6;
+  --login-btn-disabled:      #3a4455;
+  --login-overlay-bg:        rgba(0, 0, 0, 0.55);
+  --login-shadow:            rgba(0, 0, 0, 0.40);
+  --login-shadow-dialog:     rgba(0, 0, 0, 0.50);
+  --login-error:             #e05454;
+}
+
+/* Light theme */
+:root,
+.light {
+  --background: 0 0% 100%;
+  --foreground: 0 0% 22%;
+  --card: 0 0% 100%;
+  --card-foreground: 0 0% 22%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 22%;
+  --primary: 214 65% 52%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 214 68% 90%;
+  --secondary-foreground: 214 69% 39%;
+  --muted: 0 0% 86%;
+  --muted-foreground: 0 0% 47%;
+  --accent: 214 68% 90%;
+  --accent-foreground: 0 0% 22%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 0 0% 86%;
+  --input: 0 0% 86%;
+  --ring: 214 65% 52%;
+  --sidebar-background: 214 68% 97%;
+  --sidebar-foreground: 0 0% 22%;
+  --sidebar-primary: 214 65% 52%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 214 68% 90%;
+  --sidebar-accent-foreground: 0 0% 22%;
+  --sidebar-border: 0 0% 86%;
+  --sidebar-ring: 214 65% 52%;
+}
+
+/* Dark theme — navy-shifted version of the light palette */
+.dark {
+  --background: 214 20% 11%;
+  --foreground: 0 0% 93%;
+  --card: 214 20% 16%;
+  --card-foreground: 0 0% 93%;
+  --popover: 214 20% 16%;
+  --popover-foreground: 0 0% 93%;
+  --primary: 214 69% 62%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 214 25% 22%;
+  --secondary-foreground: 0 0% 93%;
+  --muted: 214 15% 22%;
+  --muted-foreground: 0 0% 65%;
+  --accent: 214 25% 26%;
+  --accent-foreground: 0 0% 93%;
+  --destructive: 0 63% 31%;
+  --destructive-foreground: 0 0% 93%;
+  --border: 214 15% 22%;
+  --input: 214 15% 22%;
+  --ring: 214 69% 62%;
+  --sidebar-background: 214 25% 8%;
+  --sidebar-foreground: 0 0% 93%;
+  --sidebar-primary: 214 69% 62%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 214 25% 18%;
+  --sidebar-accent-foreground: 0 0% 93%;
+  --sidebar-border: 214 20% 18%;
+  --sidebar-ring: 214 69% 62%;
+}

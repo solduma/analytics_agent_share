@@ -1,0 +1,29 @@
+flowchart TB
+
+    subgraph SAVE["A. Chroma 저장(적재) 흐름"]
+        A1["outputs JSON + examples SQL"] --> A2["load_output_document\n(metadata_description, extracted_tables, extracted_columns, raw_sql)"]
+        A2 --> A3{"description_text + raw_sql\n둘 다 존재?"}
+        A3 -- No --> A4["Skip ingest"]
+        A3 -- Yes --> A5["description_text 임베딩 생성\n(OpenAIEmbeddings)"]
+        A5 --> A6["raw_sql 해시 + 암호화\n(build_chroma_record)"]
+        A6 --> A7["기존 source_file 레코드 삭제\n(collection.delete)"]
+        A7 --> A8["Chroma add\n(ids, embeddings, metadatas, documents)"]
+        A8 --> A9["무결성 리포트 생성\n(integrity_report.latest.*)"]
+    end
+
+    subgraph LOAD["B. Query 조회(불러서 사용) 흐름"]
+        B1["사용자 질의"] --> B2["semantic_extractor\n(query_text, from_tables, select_columns, top_k)"]
+        B2 --> B3["query_agent\n_build_query_tool_defaults"]
+        B3 --> B4["rag_tool\nmetadata_filter 생성"]
+        B4 --> B5["dense retrieval\n(similarity search + filter)"]
+        B5 --> B6{"검색 결과 존재?"}
+        B6 -- No --> B7["fallback: filter 없이 재검색"]
+        B6 -- Yes --> B8["필터 검색 결과 사용"]
+        B7 --> B9["decrypt + hash verify + dedupe"]
+        B8 --> B9
+        B9 --> B10["query_artifact 생성 + LLM 요약"]
+        B10 --> B11["API SSE 전송\n(token + type=query)"]
+        B11 --> B12["UI 표시\n본문 + 참고 SQL 섹션"]
+    end
+
+    A8 -. "same outputs collection\n(analytics_agent_outputs_rag)" .-> B5

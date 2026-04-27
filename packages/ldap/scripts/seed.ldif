@@ -1,0 +1,40 @@
+dn: DC=hc,DC=com
+objectClass: top
+objectClass: dcObject
+objectClass: organization
+o: Hyundai Capital
+dc: hc
+
+dn: OU=HyundaiCapital,DC=hc,DC=com
+objectClass: top
+objectClass: organizationalUnit
+ou: HyundaiCapital
+
+dn: OU=Users,OU=HyundaiCapital,DC=hc,DC=com
+objectClass: top
+objectClass: organizationalUnit
+ou: Users
+
+dn: CN=123456,OU=Users,OU=HyundaiCapital,DC=hc,DC=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+cn: 123456
+sn: One
+displayName: User One
+uid: 123456
+userPassword: 1234
+title: user
+
+dn: CN=admin,OU=Users,OU=HyundaiCapital,DC=hc,DC=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+cn: admin
+sn: Admin
+displayName: Admin
+uid: admin
+userPassword: admin
+title: admin

@@ -1,0 +1,80 @@
+[project]
+name = "analytics-agent"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "analytics-agent-ui",
+    "analytics-agent-api",
+    "analytics-agent-worker",
+    "analytics-agent-ldap",
+]
+
+
+[tool.uv.workspace]
+members = [
+    "packages/core",
+    "packages/api",
+    "packages/ui",
+    "packages/worker",
+    "packages/ldap",
+]
+
+[tool.uv.sources]
+analytics-agent-core = { workspace = true }
+analytics-agent-api = { workspace = true }
+analytics-agent-ui = { workspace = true }
+analytics-agent-worker = { workspace = true }
+analytics-agent-ldap = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "UP",   # pyupgrade
+    "SIM",  # flake8-simplify
+    "RUF",  # ruff-specific rules
+    "D",    # pydocstring conventions
+]
+ignore = [
+    "E501",  # line too long (handled by formatter)
+    "B008",  # do not perform function calls in default args (FastAPI pattern)
+    # D rule conflicts (mutually exclusive pairs — one from each must be ignored)
+    "D203",  # one-blank-line-before-class (conflicts with D211)
+    "D213",  # multi-line-summary-second-line (conflicts with D212)
+    # D rules suppressed to match existing codebase style
+    "D100",  # missing docstring in public module
+    "D104",  # missing docstring in public package
+    "D101",  # missing docstring in public class (Pydantic models are self-documenting)
+    "D105",  # missing docstring in magic method
+    "D107",  # missing docstring in __init__
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "D103"]  # allow assert and omit public-function docstrings in tests
+"packages/ui/src/analytics_agent_ui/app.py" = ["E402"]  # sys.path patched before chainlit imports — intentional
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.5.1",
+    "pyright>=1.1.408",
+    "pytest>=9.0.2",
+    "pytest-asyncio>=1.3.0",
+    "ruff>=0.15.7",
+]

@@ -1,0 +1,96 @@
+flowchart TD
+    %% Current GraphState flow based on graph.py + node implementations + node_utils.py
+
+    classDef startend fill:#f3f4f6,stroke:#4b5563,color:#111827,stroke-width:1px;
+    classDef node fill:#eff6ff,stroke:#2563eb,color:#111827,stroke-width:1px;
+    classDef llm fill:#ecfdf5,stroke:#059669,color:#111827,stroke-width:1px;
+    classDef wrapper fill:#fff7ed,stroke:#ea580c,color:#111827,stroke-width:1px;
+    classDef state fill:#faf5ff,stroke:#7c3aed,color:#111827,stroke-width:1px;
+    classDef note fill:#fefce8,stroke:#ca8a04,color:#111827,stroke-width:1px;
+
+    START["START"]:::startend
+    END["END"]:::startend
+
+    subgraph STATE["GraphState 주요 버킷"]
+        S_MSG["messages<br/>- LangGraph runtime message buffer<br/>- add_messages 누적"]:::state
+        S_HIST["history_messages<br/>- 이전 턴 DB history"]:::state
+        S_SAN["sanitized_messages<br/>- 현재 턴 안전 입력"]:::state
+        S_REQ["requirement_segments<br/>- 현재 요청 분해 결과"]:::state
+        S_PLAN["planner<br/>- analysis_plan<br/>- plan[]<br/>- sufficient_info<br/>- data_readiness<br/>- followup_message<br/>- current_step_index"]:::state
+        S_ROUTE["routing<br/>- selected_branch<br/>- skill_route<br/>- rationale<br/>- auth_status<br/>- post_history_destination"]:::state
+        S_SEM["semantic_extraction<br/>- branch별 structured JSON string"]:::state
+        S_AUTH["auth_probe<br/>- branch<br/>- provider_type<br/>- checked_via_api<br/>- ready<br/>- summary<br/>- request_payload"]:::state
+        S_EXEC["execution<br/>- context_summary<br/>- latest_skill_output<br/>- latest_step_index<br/>- step_outputs[]<br/>- review"]:::state
+        S_CHART["chartjs_artifacts<br/>- viz_agent 최신 chart 목록"]:::state
+        S_GOV["governance<br/>- passed<br/>- feedback"]:::state
+        S_RESP["final_response / display_response"]:::state
+        S_Q["suggested_questions"]:::state
+        S_META["guardrail_action / skip_history_save<br/>/ user_id / department_id / run_id / thread_id<br/>/ run_total_tokens"]:::state
+    end
+
+    START --> history_loader["history_loader<br/>reads: messages, thread_id<br/>helper: load_thread_history_messages<br/>writes: history_messages"]:::node
+    history_loader --> preflight_guardrail["preflight_guardrail<br/>reads: messages<br/>helper: sanitize_user_message_for_history<br/>writes: sanitized_messages, guardrail_action<br/>interrupt 시 messages, final_response,<br/>display_response 추가"]:::node
+
+    preflight_guardrail -->|"interrupt"| preflight_wrapper["preflight wrapper<br/>writes: routing.post_history_destination=<br/>guardrail_block"]:::wrapper
+    preflight_wrapper --> history_saver
+    preflight_guardrail -->|"proceed"| requirements_segmenter_agent["requirements_segmenter_agent<br/>reads: sanitized_messages, history_messages<br/>builder: _build_segmenter_messages<br/>writes: requirement_segments,<br/>run_total_tokens"]:::llm
+
+    requirements_segmenter_agent --> planner_agent["planner_agent<br/>reads: requirement_segments, sanitized_messages,<br/>history_messages, execution.review,<br/>department_id<br/>builder: _build_planner_messages<br/>writes: planner.*, execution.review,<br/>run_total_tokens<br/>follow-up 시 final_response, messages,<br/>routing.post_history_destination=planner_followup"]:::llm
+    planner_agent -->|"sufficient_info=false"| history_saver
+    planner_agent -->|"sufficient_info=true"| skill_router["skill_router<br/>reads: planner.plan,<br/>planner.current_step_index<br/>writes: routing.selected_branch,<br/>routing.skill_route, routing.rationale"]:::node
+
+    skill_router -->|"report_agent"| report_agent["report_agent<br/>reads: planner current step,<br/>execution.context_summary, execution.review,<br/>execution.step_outputs<br/>builders: build_planner_step_input_messages,<br/>build_branch_execution_context_messages<br/>writes: messages,<br/>execution.latest_skill_output,<br/>execution.latest_step_index,<br/>execution.step_outputs[],<br/>run_total_tokens"]:::llm
+    skill_router -->|"files_agent"| files_agent["files_agent<br/>reads: planner current step,<br/>execution.context_summary, execution.review,<br/>execution.step_outputs<br/>builders: build_planner_step_input_messages,<br/>build_branch_execution_context_messages<br/>writes: execution.latest_skill_output,<br/>execution.latest_step_index,<br/>execution.step_outputs[],<br/>run_total_tokens"]:::llm
+    skill_router -->|"export_agent"| export_agent["export_agent<br/>reads: planner current step,<br/>execution.context_summary, execution.review,<br/>execution.step_outputs<br/>builders: build_planner_step_input_messages,<br/>build_branch_execution_context_messages<br/>writes: execution.latest_skill_output,<br/>execution.latest_step_index,<br/>execution.step_outputs[],<br/>run_total_tokens"]:::llm
+    skill_router -->|"viz_agent"| viz_agent["viz_agent<br/>reads: planner current step,<br/>history_messages, sanitized_messages,<br/>execution.context_summary, execution.review,<br/>execution.step_outputs<br/>builders: build_planner_step_input_messages,<br/>build_branch_execution_context_messages<br/>writes: messages,<br/>execution.latest_skill_output,<br/>execution.latest_step_index,<br/>execution.step_outputs[].chartjs_artifacts,<br/>chartjs_artifacts,<br/>run_total_tokens"]:::llm
+    skill_router -->|"sqldb_agent / query_agent / in_house_model_agent"| semantic_extractor["semantic_extractor<br/>reads: history_messages, sanitized_messages,<br/>planner current step, requirement_segments,<br/>routing.selected_branch<br/>builders: build_input_messages,<br/>build_planner_step_context_messages,<br/>build_requirement_segment_context_messages<br/>writes: semantic_extraction,<br/>run_total_tokens"]:::llm
+
+    semantic_extractor --> auth_check["auth_check<br/>reads: routing.selected_branch,<br/>semantic_extraction<br/>writes: auth_probe.*, routing.auth_status,<br/>routing.skill_route,<br/>routing.post_history_destination<br/>deny 시 messages"]:::node
+    auth_check -->|"auth_status != authorized"| history_saver
+    auth_check -->|"sqldb_agent"| sqldb_agent["sqldb_agent<br/>reads: planner current step,<br/>semantic_extraction, auth_probe,<br/>execution.context_summary, execution.review,<br/>execution.step_outputs<br/>builders: build_planner_step_input_messages,<br/>build_branch_execution_context_messages<br/>writes: execution.latest_skill_output,<br/>execution.latest_step_index,<br/>execution.step_outputs[],<br/>run_total_tokens"]:::llm
+    auth_check -->|"query_agent"| query_agent["query_agent<br/>reads: planner current step,<br/>semantic_extraction, auth_probe,<br/>execution.context_summary, execution.review,<br/>execution.step_outputs<br/>builders: build_planner_step_input_messages,<br/>build_branch_execution_context_messages<br/>writes: execution.latest_skill_output,<br/>execution.latest_step_index,<br/>execution.step_outputs[],<br/>run_total_tokens"]:::llm
+    auth_check -->|"in_house_model_agent"| in_house_model_agent["in_house_model_agent<br/>reads: planner current step,<br/>semantic_extraction, auth_probe,<br/>execution.context_summary, execution.review,<br/>execution.step_outputs<br/>builders: build_planner_step_input_messages,<br/>build_branch_execution_context_messages<br/>writes: execution.latest_skill_output,<br/>execution.latest_step_index,<br/>execution.step_outputs[],<br/>run_total_tokens"]:::llm
+
+    report_agent --> synthesize_reviewer["synthesize_reviewer<br/>reads: planner.plan,<br/>planner.current_step_index,<br/>execution.review, execution.step_outputs,<br/>execution.latest_skill_output,<br/>chartjs_artifacts<br/>builders: build_synthesis_review_context_messages,<br/>build_final_synthesis_context_messages<br/>writes: execution.review (temporary),<br/>마지막 step 통과 시 final_response,<br/>run_total_tokens"]:::llm
+    files_agent --> synthesize_reviewer
+    export_agent --> synthesize_reviewer
+    viz_agent --> synthesize_reviewer
+    sqldb_agent --> synthesize_reviewer
+    query_agent --> synthesize_reviewer
+    in_house_model_agent --> synthesize_reviewer
+
+    synthesize_reviewer --> reviewer_wrapper["reviewer wrapper<br/>writes: execution.review 확정,<br/>execution.context_summary,<br/>execution.step_outputs.status,<br/>execution.latest_step_index,<br/>planner.current_step_index"]:::wrapper
+    reviewer_wrapper -->|"retry_same_step"| skill_router
+    reviewer_wrapper -->|"advance_to_next_step"| skill_router
+    reviewer_wrapper -->|"review_retry_exhausted"| fallback_agent["fallback_agent<br/>reads: planner current step,<br/>planner.current_step_index,<br/>execution.review,<br/>execution.latest_skill_output,<br/>execution.step_outputs<br/>builder: build_fallback_context_messages<br/>writes: final_response, messages,<br/>run_total_tokens"]:::llm
+    reviewer_wrapper -->|"plan_completed / pass"| governance_pii_checker_agent["governance_pii_checker_agent<br/>reads: display_response, final_response,<br/>execution.latest_skill_output,<br/>messages, governance<br/>builder: build_governance_context_messages<br/>writes: governance.*, messages,<br/>final_response, display_response,<br/>run_total_tokens"]:::llm
+
+    fallback_agent --> governance_pii_checker_agent
+    governance_pii_checker_agent --> governance_wrapper["governance wrapper<br/>writes: governance.* 재확정,<br/>routing.post_history_destination=<br/>governance_pass | governance_fail"]:::wrapper
+    governance_wrapper --> history_saver["history_saver<br/>reads: display_response, final_response,<br/>execution.latest_skill_output,<br/>messages, sanitized_messages,<br/>skip_history_save<br/>helper: get_final_response_text<br/>writes: final_response,<br/>suggested_questions,<br/>run_total_tokens<br/>side effect: thread history save"]:::node
+    history_saver --> END
+
+    report_note["report_agent note<br/>tool call 발생 시<br/>input_messages + assistant(tool_call)<br/>+ ToolMessage 로 2차 호출"]:::note
+    viz_note["viz_agent note<br/>chart helper 입력은<br/>history_messages + sanitized_messages"]:::note
+    reviewer_note["reviewer wrapper note<br/>통과 시 현재 step output status를<br/>passed 로 바꾸고 context_summary 재구성"]:::note
+    history_note["history_saver note<br/>suggested_questions helper 입력은<br/>HumanMessage(final_response) 기반"]:::note
+
+    report_agent -.-> report_note
+    viz_agent -.-> viz_note
+    reviewer_wrapper -.-> reviewer_note
+    history_saver -.-> history_note
+
+    S_MSG -.-> history_loader
+    S_HIST -.-> requirements_segmenter_agent
+    S_SAN -.-> requirements_segmenter_agent
+    S_REQ -.-> planner_agent
+    S_PLAN -.-> skill_router
+    S_ROUTE -.-> semantic_extractor
+    S_SEM -.-> auth_check
+    S_AUTH -.-> sqldb_agent
+    S_EXEC -.-> synthesize_reviewer
+    S_CHART -.-> synthesize_reviewer
+    S_GOV -.-> governance_pii_checker_agent
+    S_RESP -.-> history_saver
+    S_Q -.-> history_saver
+    S_META -.-> planner_agent

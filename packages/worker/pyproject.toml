@@ -1,0 +1,133 @@
+[project]
+name = "analytics-agent-worker"
+version = "0.1.0"
+description = "Celery worker — agent, knowledge, tools, safety, and evaluation"
+requires-python = ">=3.14"
+dependencies = [
+    "analytics-agent-core",
+    "chromadb>=1.0",
+    "httpx>=0.27",
+    "pydantic>=2.9",
+    "langgraph>=0.2",
+    "langchain-chroma>=0.2",
+    "langchain-openai>=0.2",
+    "langchain-text-splitters>=0.3",
+    "celery[redis]>=5.3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/analytics_agent_worker"]
+include = [
+    "src/analytics_agent_worker/knowledge/connectors/**/*.md",
+    "src/analytics_agent_worker/knowledge/connectors/**/*.json",
+]
+
+[project.scripts]
+worker = "analytics_agent_worker.agent.worker:main"
+chroma = "analytics_agent_worker.chroma_server:main"
+
+[tool.analytics_agent.lm]
+base_url = "https://api.openai.com/v1"
+embedding_model = "text-embedding-3-small"
+
+[tool.analytics_agent.lm.default_chat]
+model = "gpt-5.4-mini"
+temperature = 0.3
+max_tokens = 4096
+streaming = false
+
+[tool.analytics_agent.lm.light_chat]
+model = "gpt-5.4-mini"
+temperature = 0.1
+max_tokens = 300
+streaming = false
+
+[tool.analytics_agent.lm.fallback_chat]
+model = "gpt-5.4-mini"
+temperature = 0.2
+max_tokens = 700
+streaming = false
+
+[tool.analytics_agent.lm.optional_chat]
+model = "gpt-5.4-mini"
+temperature = 0.3
+max_tokens = 1000
+streaming = true
+
+[tool.analytics_agent.prompts]
+welcome = "prompts/welcome.md"
+
+[tool.analytics_agent.prompts.nodes]
+entry_router_agent = "prompts/nodes/entry_router_agent_system.md"
+chat_agent = "prompts/nodes/chat_agent_system.md"
+report_agent = "prompts/nodes/report_agent_system.md"
+viz_agent_text_response = "prompts/nodes/viz_agent_text_response.md"
+viz_agent_chart_config = "prompts/nodes/viz_agent_chart_config.md"
+requirements_segmenter_agent = "prompts/nodes/requirements_segmenter_agent_system.md"
+semantic_extractor_agent = "prompts/nodes/semantic_extractor_agent_system.md"
+planner_agent = "prompts/nodes/planner_agent_system.md"
+plan_approval_gate_edit_interpreter = "prompts/nodes/plan_approval_gate_edit_interpreter_system.md"
+sqldb_agent = "prompts/nodes/sql_agent_system.md"
+query_agent = "prompts/nodes/query_agent_system.md"
+in_house_model_agent = "prompts/nodes/in_house_model_agent_system.md"
+files_agent = "prompts/nodes/files_agent_system.md"
+synthesize_reviewer_agent = "prompts/nodes/synthesize_reviewer_agent_system.md"
+fallback_agent = "prompts/nodes/fallback_agent_system.md"
+governance_pii_checker_agent = "prompts/nodes/governance_pii_checker_agent_system.md"
+suggested_questions = "prompts/nodes/suggested_questions_system.md"
+
+[tool.analytics_agent.celery]
+# broker_url / result_backend are omitted intentionally — tasks run eagerly (inline)
+# when these are unset. Set CELERY_BROKER_URL / CELERY_RESULT_BACKEND env vars (e.g.
+# redis://localhost:6379/0) to enable async dispatch via a real broker.
+log_level = "INFO"
+task_serializer = "json"
+result_serializer = "json"
+accept_content = ["json"]
+task_track_started = true
+worker_prefetch_multiplier = 1
+
+[tool.analytics_agent.chainlit]
+chat_api_base = "http://localhost:8000"
+
+[tool.analytics_agent.chainlit.auth]
+enabled = true
+secret = "replace-with-chainlit-auth-secret"
+
+[tool.analytics_agent.chainlit.data]
+enabled = true
+sqlite_path = "db/chainlit.db"
+
+[tool.analytics_agent.chroma]
+host = "127.0.0.1"
+port = 8011
+ssl = false
+data_dir = "db/chromadb/dev/.chroma_dev"
+collection_name = "analytics_agent_dev_rag"
+outputs_collection_name = "analytics_agent_outputs_rag"
+outputs_dir = "db/chromadb/data/outputs"
+
+[tool.analytics_agent.redis]
+port = 6379
+
+[tool.analytics_agent.server]
+api_host = "0.0.0.0"
+api_port = 8000
+chainlit_host = "0.0.0.0"
+chainlit_port = 8001
+
+[tool.analytics_agent.logging]
+log_node_responses = true
+log_path = "logs/"
+
+[tool.analytics_agent.security]
+# Security artifacts directory for encryption keys and related files.
+# Override with ANALYTICS_AGENT_SECURITY_DIR when needed.
+security_dir = "packages/core/.analytics_agent_security"
+
+# Fernet key filename stored under the security_dir.
+encryption_key_file = "fernet.key"

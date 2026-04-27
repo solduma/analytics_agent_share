@@ -1,0 +1,92 @@
+[project]
+name = "analytics-agent-api"
+version = "0.1.0"
+description = "FastAPI service — auth, history, and admin endpoints"
+requires-python = ">=3.14"
+dependencies = [
+    "analytics-agent-worker",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-dotenv>=1.0",
+    "passlib>=1.7",
+    "ldap3>=2.9",
+    "redis>=5.0",
+    "pyjwt>=2.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/analytics_agent_api"]
+
+[project.scripts]
+api = "analytics_agent_api.main:main"
+
+[tool.analytics_agent.api]
+config_only_timeout_s = 30    # timeout for chart config-only tasks (seconds)
+reanalysis_timeout_s  = 120   # timeout for full chart reanalysis tasks (seconds)
+
+[tool.analytics_agent.auth]
+# ---------------------------------------------------------------------------
+# Pre-auth token TTL
+# Issued after LDAP succeeds; consumed by /auth/otp. Short-lived by design.
+# APP_ENV=dev uses qa_pre_auth_ttl_seconds; prod uses pre_auth_ttl_seconds.
+# ---------------------------------------------------------------------------
+pre_auth_ttl_seconds    = 300   # 5 minutes  — production
+qa_pre_auth_ttl_seconds = 30    # 30 seconds — dev / QA
+
+# ---------------------------------------------------------------------------
+# Session inactivity timeout
+# After this many seconds of no user activity the browser logs the user out.
+# APP_ENV=dev (set in .env) uses the _dev variant; anything else uses prod.
+# session_warn_before_seconds controls how early the warning overlay appears.
+# ---------------------------------------------------------------------------
+session_idle_timeout_seconds     = 600   # 10 minutes — production
+session_idle_timeout_dev_seconds = 600    # 40 seconds  — development
+session_warn_before_seconds      = 60    # show warning this many seconds before logout
+
+# ---------------------------------------------------------------------------
+# Session JWT
+# ---------------------------------------------------------------------------
+jwt_expiry_hours = 1
+cookie_secure    = true    # set false when serving over plain HTTP (local dev)
+
+# ---------------------------------------------------------------------------
+# Login page URLs — override with env vars for cross-host deployments
+# ---------------------------------------------------------------------------
+base_url     = "http://localhost:8000"
+ui_url = "http://localhost:8001"
+
+[tool.analytics_agent.ldap]
+base_dn               = "OU=HyundaiCapital,DC=hc,DC=com"
+attr_name             = "displayName"
+attr_dept             = "departmentNumber"
+attr_role             = "title"
+service_bind_dn       = "CN=admin,DC=hc,DC=com"
+service_bind_password = "secret"
+
+[tool.analytics_agent.ldap.dev]
+server  = "ldap://localhost:3890"
+use_tls = false
+
+[tool.analytics_agent.ldap.prod]
+server  = ""   # set the production LDAP server URL
+use_tls = true
+
+[tool.analytics_agent.otp]
+jar_path = "packages/api/lib/otp-cli.jar"
+asstsq   = ""   # shared across dev and prod
+
+[tool.analytics_agent.otp.dev]
+company_code = "tcapital"
+
+[tool.analytics_agent.otp.prod]
+company_code = "pcapital"
+
+[tool.analytics_agent.redis]
+port = 6379
+
+[tool.analytics_agent.chainlit.data]
+sqlite_path = "db/chainlit.db"
